@@ -4,9 +4,9 @@
 
 **Blocked by:** None (can start immediately)
 
-**Status:** ready-for-agent
+**Status:** done
 
-- [ ] 存在可运行的测试入口，能从聊天 SSE 端点发送一条用户消息并接收完整事件流
-- [ ] 模型调用被隔离（mock），测试不依赖真实模型或网络
-- [ ] 数据库写操作在测试事务中回滚，不污染真实数据
-- [ ] 至少一条 smoke 断言通过：可断言事件序列（message / done）
+- [x] 存在可运行的测试入口，能从聊天 SSE 端点发送一条用户消息并接收完整事件流
+- [x] 模型调用被隔离（mock），测试不依赖真实模型或网络
+- [x] 数据库写操作在测试事务中回滚，不污染真实数据
+- [x] 至少一条 smoke 断言通过：可断言事件序列（message / done）

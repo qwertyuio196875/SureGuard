@@ -1,6 +1,6 @@
 # 规格：理赔咨询与转人工真实流程 + 对话执行轨迹
 
-Status: ready-for-agent
+Status: done
 
 ## Problem Statement
 
@@ -47,7 +47,7 @@ Status: ready-for-agent
 - **技术澄清 / 数据事实**：`claims` 表已存在，字段为 `id`、`user_id`、`product_id`、`claim_type`、`amount`、`description`、`status`、`submitted_at`、`updated_at`；`status` 枚举为 `submitted` / `reviewing` / `approved` / `rejected` / `paid`；已有索引 `idx_claims_user`。此前口头讨论的「按保单号/手机号查」与该表结构不符，规格修正为按已登录用户标识查询（可选按理赔单 id 精确查）。
 - **架构决策**：用户身份必须来自网关已校验的登录上下文（chat service 已对会话归属做 `required_owner` 校验），严禁让 LLM 传入用户标识，否则造成越权查询/建单。
 - **schema 变更**：新增工单表，至少包含工单 id、用户标识、会话 id、诉求摘要、状态、创建时间。
-- **SSE 契约扩展**：`additional_info` 事件承载轨迹，形如 `{"type": "trace", "intent": "...", "workflow": "...", "tool_calls": [...]}`；前端 `normalizeAdditionalInfo` 扩展识别 `trace` 类型并渲染，其他既有类型行为不变。
+- **SSE 契约扩展**：`additional_info` 事件承载轨迹，形如 `{"type": "trace", "intent": "...", "workflow": "...", "actions": [...]}`；前端 `normalizeAdditionalInfo` 扩展识别 `trace` 类型并渲染，其他既有类型行为不变。
 - **最小边界**：不重构意图识别路由本身，不改动闲聊与方案推荐链路。
 
 ## Testing Decisions

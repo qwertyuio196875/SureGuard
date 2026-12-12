@@ -35,3 +35,19 @@ dependencies = [
 [[tool.uv.index]]
 url = "https://pypi.tuna.tsinghua.edu.cn/simple"
 default = true
+
+[dependency-groups]
+dev = [
+    "httpx>=0.28.1",
+    "pytest>=9.2.0",
+    "pytest-asyncio>=1.5.0",
+]
+
+[tool.pytest.ini_options]
+# asyncio_mode=auto：async 测试与 fixture 无需逐个加装饰器
+asyncio_mode = "auto"
+# 全局 async engine 的连接绑定事件循环，function 级 loop 会让跨用例的
+# 池化连接报 "attached to a different loop"，统一用 session 级 loop
+asyncio_default_fixture_loop_scope = "session"
+asyncio_default_test_loop_scope = "session"
+testpaths = ["tests"]

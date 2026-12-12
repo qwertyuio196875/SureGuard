@@ -905,6 +905,23 @@ a {
   margin-top: 2px;
 }
 
+.message-trace {
+  border-top: 1px dashed #d7e3e2;
+  color: #6b7c7f;
+  display: flex;
+  flex-wrap: wrap;
+  font-size: 12px;
+  gap: 4px 16px;
+  line-height: 1.5;
+  margin-top: 10px;
+  padding-top: 8px;
+}
+
+.message-trace strong {
+  color: #243538;
+  font-weight: 600;
+}
+
 .additional-products {
   display: grid;
   gap: 12px;

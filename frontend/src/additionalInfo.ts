@@ -9,6 +9,19 @@ export function normalizeAdditionalInfo(raw: unknown): AdditionalInfo[] {
   if (typeof raw !== 'object') return [];
 
   const record = raw as Record<string, unknown>;
+
+  // 执行轨迹：后端以 {"type":"trace","intent":...,"workflow":...,"actions":[...]} 走 additional_info 通道
+  if (record.type === 'trace') {
+    return [
+      {
+        type: 'trace',
+        intent: String(record.intent ?? ''),
+        workflow: String(record.workflow ?? ''),
+        actions: Array.isArray(record.actions) ? record.actions.map(String) : [],
+      },
+    ];
+  }
+
   const wrappedSources = record.clause_sources ?? record.sources;
   if (wrappedSources) {
     return sourceInfo(wrappedSources);

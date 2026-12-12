@@ -107,4 +107,5 @@ export interface AdditionalPolicy {
 export type AdditionalInfo =
   | { type: 'clause_sources'; sources: ClauseSource[] }
   | { type: 'products'; title: string; products: AdditionalProduct[] }
-  | { type: 'policies'; title: string; policies: AdditionalPolicy[] };
+  | { type: 'policies'; title: string; policies: AdditionalPolicy[] }
+  | { type: 'trace'; intent: string; workflow: string; actions?: string[] };

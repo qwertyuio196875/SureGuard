@@ -539,6 +539,7 @@ function MessageContent({
           if (source) onSourceClick(source, message.content);
         }}
       />
+      <MessageTrace info={message.additionalInfo} />
       {sourceRefs.length ? (
         <div className="source-list">
           <strong>引用来源</strong>
@@ -562,6 +563,42 @@ function MessageContent({
       />
       <PolicyInfoPanel info={message.additionalInfo} />
     </>
+  );
+}
+
+// 工作流/意图的中文名，与后端 route 节点的 active_workflow 取值一致
+const WORKFLOW_LABELS: Record<string, string> = {
+  chitchat: '闲聊',
+  recommendation_plan: '保险推荐方案',
+  claim: '理赔咨询',
+  human_handoff: '转人工',
+  fallback: '未能识别',
+};
+
+function workflowLabel(value: string): string {
+  return WORKFLOW_LABELS[value] ?? value;
+}
+
+// 执行轨迹：展示本轮意图、所走工作流与节点写入的查询动作，来自 SSE additional_info 的 trace 事件
+function MessageTrace({ info }: { info: AdditionalInfo[] | undefined }) {
+  const trace = (info ?? []).find((item): item is Extract<AdditionalInfo, { type: 'trace' }> =>
+    item.type === 'trace',
+  );
+  if (!trace || (!trace.intent && !trace.workflow)) return null;
+  return (
+    <div className="message-trace">
+      <span>
+        本轮意图：<strong>{workflowLabel(trace.intent)}</strong>
+      </span>
+      <span>
+        所走工作流：<strong>{workflowLabel(trace.workflow)}</strong>
+      </span>
+      {trace.actions?.length ? (
+        <span>
+          执行动作：<strong>{trace.actions.join('、')}</strong>
+        </span>
+      ) : null}
+    </div>
   );
 }
 
