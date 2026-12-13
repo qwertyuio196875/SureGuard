@@ -1,6 +1,7 @@
 credential:
   dashscope_apikey:
     # 填入你的 DashScope API Key，勿提交真实值
+    # 填入你的 DashScope API Key，勿提交真实值
     apikey: ""
 function:
   rerank:
