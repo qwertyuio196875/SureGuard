@@ -40,7 +40,7 @@ export function AuthModal({
       </div>
       <Form<AuthFormValues>
         layout="vertical"
-        initialValues={{ username: 'heima', password: '123456' }}
+        initialValues={{ username: 'admin', password: '123456' }}
         onFinish={submit}
         requiredMark={false}
       >
