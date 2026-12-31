@@ -1,7 +1,7 @@
 """候选产品单 SQL 改造的等价性矩阵、单 SQL 断言与理赔查询回归。"""
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
+from uuid import UUID
 
 from sqlalchemy import event, select, text
 
@@ -133,11 +133,12 @@ async def test_claim_list_by_user_order_and_isolation(db_session):
         )
 
     same_time = datetime(2026, 1, 10, tzinfo=timezone.utc)
+    # 同刻理赔按 id 升序兜底，UUID 必须固定，避免随机 uuid4 导致期望顺序抖动
     claims = [
-        (uuid4(), _TEST_USER_ID, "PYTEST-ORD-3", datetime(2026, 1, 1, tzinfo=timezone.utc)),
-        (uuid4(), _TEST_USER_ID, "PYTEST-ORD-2", same_time),
-        (uuid4(), _TEST_USER_ID, "PYTEST-ORD-1", same_time),
-        (uuid4(), _TEST_OTHER_USER_ID, "PYTEST-OTHER", datetime(2026, 2, 1, tzinfo=timezone.utc)),
+        (UUID(int=3), _TEST_USER_ID, "PYTEST-ORD-3", datetime(2026, 1, 1, tzinfo=timezone.utc)),
+        (UUID(int=2), _TEST_USER_ID, "PYTEST-ORD-2", same_time),
+        (UUID(int=1), _TEST_USER_ID, "PYTEST-ORD-1", same_time),
+        (UUID(int=4), _TEST_OTHER_USER_ID, "PYTEST-OTHER", datetime(2026, 2, 1, tzinfo=timezone.utc)),
     ]
     await db_session.execute(
         text(
