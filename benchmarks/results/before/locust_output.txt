@@ -1,0 +1,31 @@
+[2026-12-31 22:55:18,291] 李林博/INFO/locust.main: Starting Locust 2.49.0
+[2026-12-31 22:55:18,293] 李林博/INFO/locust.main: Run time limit set to 45 seconds
+[2026-12-31 22:55:18,294] 李林博/INFO/locust.runners: Ramping to 30 users at a rate of 10.00 per second
+[2026-12-31 22:55:20,306] 李林博/INFO/locust.runners: All users spawned: {"ProductAndThreadUser": 30} (30 total users)
+[2026-12-31 22:56:03,298] 李林博/INFO/locust.main: --run-time limit reached, shutting down
+[2026-12-31 22:56:03,418] 李林博/INFO/locust.main: Shutting down (exit code 0)
+Type     Name                                                                          # reqs      # fails |    Avg     Min     Max    Med |   req/s  failures/s
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+DELETE   DELETE /api/v1/chat-threads/{id}                                                 289     0(0.00%) |      8       6      21      8 |    6.43        0.00
+GET      GET /api/v1/chat-threads                                                        2380     0(0.00%) |      6       3     209      5 |   52.94        0.00
+GET      GET /api/v1/products                                                             954     0(0.00%) |      6       3     208      5 |   21.22        0.00
+GET      GET /api/v1/products/candidates                                                  849     0(0.00%) |      7       4     213      7 |   18.88        0.00
+GET      GET /api/v1/products?category=...                                                577     0(0.00%) |      6       3     203      5 |   12.83        0.00
+PATCH    PATCH /api/v1/chat-threads/{id}                                                  289     0(0.00%) |      8       6      19      8 |    6.43        0.00
+POST     POST /api/v1/chat-threads                                                        289     0(0.00%) |     10       5     219      9 |    6.43        0.00
+--------|----------------------------------------------------------------------------|-------|-------------|-------|-------|-------|-------|--------|-----------
+         Aggregated                                                                      5627     0(0.00%) |      6       3     219      6 |  125.16        0.00
+
+Response time percentiles (approximated)
+Type     Name                                                                                  50%    66%    75%    80%    90%    95%    98%    99%  99.9% 99.99%   100% # reqs
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+DELETE   DELETE /api/v1/chat-threads/{id}                                                        8      9     10     10     11     12     14     15     21     21     21    289
+GET      GET /api/v1/chat-threads                                                                5      6      7      7      8      9     11     13    209    209    209   2380
+GET      GET /api/v1/products                                                                    5      6      7      7      8     10     11     12    208    208    208    954
+GET      GET /api/v1/products/candidates                                                         7      7      8      9     10     11     13     14    210    210    210    849
+GET      GET /api/v1/products?category=...                                                       5      6      7      7      8     10     11     14    200    200    200    577
+PATCH    PATCH /api/v1/chat-threads/{id}                                                         8      9     10     10     11     12     13     14     19     19     19    289
+POST     POST /api/v1/chat-threads                                                               9     10     11     11     13     15     17     45    219    219    219    289
+--------|--------------------------------------------------------------------------------|--------|------|------|------|------|------|------|------|------|------|------|------
+         Aggregated                                                                              6      7      8      8      9     11     13     14    210    219    219   5627
+

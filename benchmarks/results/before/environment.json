@@ -1,0 +1,51 @@
+{
+  "tag": "before",
+  "collected_at_utc": "2026-12-31T14:56:08.998393+00:00",
+  "git": {
+    "commit": "a00047a49491428ae6de5e84ff7d7fbc541074aa",
+    "branch": "feat/perf-02-benchmark"
+  },
+  "machine": {
+    "os": "Windows 11",
+    "platform": "Windows-11-10.0.26320-SP0",
+    "cpu_count": 24,
+    "total_memory_bytes": 16886468608,
+    "python_version": "3.14.9"
+  },
+  "postgres_container": {
+    "image": "postgres:16",
+    "host_port": 55432,
+    "init_sql_dir": "deploy/postgres/init",
+    "note": "容器已在采集结束后清理"
+  },
+  "app_pool_config": {
+    "DB_HOST": "127.0.0.1",
+    "DB_PORT": "55432",
+    "DB_NAME": "insurance",
+    "DB_USER": "insurance",
+    "DB_POOL_SIZE": "10",
+    "DB_MAX_OVERFLOW": "20",
+    "DB_POOL_TIMEOUT": "30",
+    "APP_NAME": "SureGuard"
+  },
+  "secret_policy": "离线哑值 LLM key 与隔离容器本地口令仅注入子进程环境，不写入结果文件",
+  "locust_params": {
+    "users": 30,
+    "spawn_rate": 10,
+    "run_time": "45s",
+    "host": "http://127.0.0.1:58101"
+  },
+  "sse_params": {
+    "concurrency": 16,
+    "pool_size": 2,
+    "max_overflow": 0,
+    "pool_timeout_seconds": 2.0,
+    "chunk_delay_seconds": 0.25,
+    "chunks": 8,
+    "request_timeout_seconds": 8.0
+  },
+  "cache_status": "未接入 Redis 缓存，产品目录与会话列表均直连 PostgreSQL（优化前基线）",
+  "blockers": "Locust 场景全部成功；SSE 并发 16 条仅完成 2 条，14 条因小连接池等待超时失败（错误类型 {'TimeoutError': 14}），优化前长流并发不可用。",
+  "reproduction_command": ".\\.venv\\Scripts\\python.exe scripts\\run_benchmark.py --tag before --users 30 --spawn-rate 10 --run-time 45s --app-port 58101 --db-port 55432 --container-name sureguard-bench-pg --sse-concurrency 16 --sse-pool-size 2 --sse-max-overflow 0 --sse-pool-timeout 2.0 --sse-chunk-delay 0.25 --sse-chunks 8",
+  "locust_runner": "uv run --no-project --default-index https://pypi.org/simple/ --python 3.14 --with locust==2.49.0 locust （首次下载需本机代理 127.0.0.1:7890）"
+}

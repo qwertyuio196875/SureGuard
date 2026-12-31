@@ -1,0 +1,9 @@
+INFO:     Started server process [22192]
+INFO:     Waiting for application startup.
+[2m2026-12-31 22:55:16[0m [[32m[1minfo     [0m] [1m【SureGuard】应用启动中...           [0m [[0m[1m[34mapp.main[0m][0m
+[2m2026-12-31 22:55:16[0m [[32m[1minfo     [0m] [1m数据库连接池初始化成功~✅️                [0m [[0m[1m[34mapp.infra.database[0m][0m
+[2m2026-12-31 22:55:16[0m [[32m[1minfo     [0m] [1mCheckpointer初始化成功~✅️          [0m [[0m[1m[34mapp.infra.checkpointer[0m][0m
+[2m2026-12-31 22:55:16[0m [[32m[1minfo     [0m] [1m保险顾问Agent初始化完毕~✅️             [0m [[0m[1m[34mapp.agents.insurance_advisor[0m][0m
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:58101 (Press CTRL+C to quit)
+[2m2026-12-31 22:55:17[0m [[32m[1minfo     [0m] [1m执行健康检查                        [0m [[0m[1m[34mapp.main[0m][0m
