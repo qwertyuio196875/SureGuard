@@ -21,7 +21,7 @@
   - 新增 `agent-service/tests/test_metrics_endpoint.py`：5 个离线可重复测试（沿用现有 conftest/Testcontainers/FakeStreamAgent 模式，使用可控慢速 FakeStreamAgent）。
 - **端点与指标名**：`GET /metrics`；`db_pool_checked_out_connections`、`db_pool_size`、`db_pool_overflow`、`active_sse_streams`。
 - **测试命令与真实结果**：`.\.venv\Scripts\python.exe -m pytest -q tests` → `22 passed, 14 warnings in 0.47s`（现有 17 + 新增 5）；`uv lock --check` → `Resolved 149 packages in 1ms`。
-- **commit**：`9f70408`（本分支本地提交，未推送）
+- **commit**：`fcd728a234d7f6fec4a661c024dc243ecba03bad`（本分支本地提交，未推送）
 - **局限**：
   - 指标为进程内 Gauge，多 worker/多进程部署只反映当前进程，需各实例聚合才得全局值；
   - 连接池指标在 `/metrics` 被请求时采样，不是连续时序；
