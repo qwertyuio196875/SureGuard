@@ -39,6 +39,10 @@ async def lifespan(app: FastAPI):
         await close_database()
         # 6.关闭Checkpointer连接池
         await close_checkpointer()
+        # 7.关闭Redis缓存连接
+        from app.infra.redis import close_redis
+
+        await close_redis()
 
 
 app = FastAPI(

@@ -20,6 +20,20 @@ services:
     networks:
       - insurance-net
 
+  redis:
+    image: redis:7-alpine
+    container_name: hm-redis
+    ports:
+      - "${REDIS_PORT:-6379}:6379"
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    restart: unless-stopped
+    networks:
+      - insurance-net
+
   etcd:
     image: quay.io/coreos/etcd:v3.5.13
     container_name: hm-etcd
