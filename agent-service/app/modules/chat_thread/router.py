@@ -1,9 +1,12 @@
 from typing import Annotated
 
 from fastapi import APIRouter, Depends, Header, Request
+from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.core.config import settings
 from app.infra.database import get_session
+from app.infra.redis import cache_get_or_load
 from .schemas import *
 from .service import ChatThreadService
 
@@ -29,6 +32,9 @@ async def create_chat_thread(
     return await service.add(user_id, request.title)
 
 
+_THREADS_ADAPTER = TypeAdapter(list[ChatThreadResponse])
+
+
 @router.get("", response_model=list[ChatThreadResponse])
 async def list_by_user(
     user_id: Annotated[int, Header(alias="x-user-id")],
@@ -36,7 +42,13 @@ async def list_by_user(
 ):
     """查询会话列表"""
 
-    return await service.list_by_user(user_id)
+    return await cache_get_or_load(
+        f"chat_thread:list:{user_id}",
+        _THREADS_ADAPTER,
+        lambda: service.list_by_user(user_id),
+        ttl=settings.redis.ttl_thread,
+        empty_ttl=settings.redis.ttl_empty,
+    )
 
 
 @router.delete("/{thread_id}", status_code=204)

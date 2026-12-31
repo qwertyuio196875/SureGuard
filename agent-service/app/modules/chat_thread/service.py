@@ -4,6 +4,7 @@ from langchain_core.messages import HumanMessage, AIMessage
 from langgraph.graph.state import CompiledStateGraph
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from app.infra.redis import cache_delete
 from .exceptions import ChatThreadNotFound
 from .repository import ChatThreadRepository
 from .models import ChatThread
@@ -23,8 +24,9 @@ class ChatThreadService:
             chat_thread = ChatThread(user_id = user_id, title = title)
             # 新增对象，就是插入一条数据
             await self.repository.add(chat_thread)
-
-            return chat_thread
+        # 事务提交成功后失效该用户的会话列表缓存
+        await cache_delete(f"chat_thread:list:{user_id}")
+        return chat_thread
 
     async def list_by_user(self, user_id: int):
         return await self.repository.list_by_user_id(user_id)
@@ -39,6 +41,7 @@ class ChatThreadService:
             await self.agent.checkpointer.adelete_thread(id)
             # 3.删除会话
             await self.repository.delete(chat_thread)
+        await cache_delete(f"chat_thread:list:{user_id}")
 
     async def rename(self, user_id: int , id: str, title: str):
         async with self.session.begin():
@@ -52,8 +55,9 @@ class ChatThreadService:
             # 3.刷新数据
             await self.session.flush()
             await self.session.refresh(chat_thread)
-            # 4.返回
-            return chat_thread
+        await cache_delete(f"chat_thread:list:{user_id}")
+        # 4.返回
+        return chat_thread
 
     async def get_chat_history(self, user_id: int, thread_id: str):
         # 1.校验当前会话是否属于当前用户

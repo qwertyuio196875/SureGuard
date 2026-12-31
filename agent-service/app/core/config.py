@@ -78,9 +78,23 @@ class RAGSettings(EnvSettings):
     def milvus_url(self) -> str:
         return f"http://{self.milvus_host}:{self.milvus_port}"
 
+class RedisSettings(EnvSettings):
+    """Redis 缓存相关设置（未配置或不可用时走数据库回源）"""
+    enabled: bool = Field(alias="REDIS_ENABLED", default=True)
+    url: str = Field(alias="REDIS_URL", default="redis://localhost:6379/0")
+    password: str | None = Field(alias="REDIS_PASSWORD", default=None)
+    connect_timeout: float = Field(alias="REDIS_CONNECT_TIMEOUT", default=0.5)
+    timeout: float = Field(alias="REDIS_TIMEOUT", default=0.5)
+    ttl_product: int = Field(alias="REDIS_TTL_PRODUCT", default=300)
+    ttl_thread: int = Field(alias="REDIS_TTL_THREAD", default=60)
+    ttl_empty: int = Field(alias="REDIS_TTL_EMPTY", default=30)
+    ttl_jitter: float = Field(alias="REDIS_TTL_JITTER", default=0.2)
+
+
 class Settings(BaseSettings):
     app: AppSettings = Field(default_factory=AppSettings)
     db: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     rag: RAGSettings = Field(default_factory=RAGSettings)
