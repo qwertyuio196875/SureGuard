@@ -8,8 +8,8 @@ import pytest
 
 
 @pytest.mark.perf
-def test_sse_concurrency_cli_reproduces_pool_exhaustion(tmp_path: Path):
-    """独立进程导入 app 前设置小池，验证小池 + 慢流必然出现连接池等待超时。"""
+def test_sse_concurrency_cli_completes_with_small_pool(tmp_path: Path):
+    """独立进程导入 app 前设置小池，验证 SSE 流不持连接时 12 并发全部完成。"""
     service_dir = Path(__file__).resolve().parents[1]
     result_path = tmp_path / "sse_concurrency.json"
     command = [
@@ -29,5 +29,8 @@ def test_sse_concurrency_cli_reproduces_pool_exhaustion(tmp_path: Path):
     assert proc.returncode == 0, f"stdout={proc.stdout}\nstderr={proc.stderr}"
     result = json.loads(result_path.read_text(encoding="utf-8"))
     assert result["concurrency"] == 12
-    assert result["pool_timeout_failures"] > 0
-    assert result["failed"] > 0
+    assert result["completed"] == 12, result
+    assert result["failed"] == 0, result
+    assert result["pool_timeout_failures"] == 0
+    assert result["peak_db_pool_checked_out_connections"] <= 2
+    assert result["peak_active_sse_streams"] >= 2

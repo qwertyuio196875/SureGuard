@@ -107,7 +107,9 @@ async def claim_node(
         return {"messages": [AIMessage("登录状态已失效，请重新登录后再查询理赔进度。")]}
 
     try:
-        claims = await ClaimRepository(ctx.session).list_by_user(ctx.user_id)
+        # 短会话只读查询本人理赔记录，查询结束立即归还连接
+        async with ctx.session_factory() as session:
+            claims = await ClaimRepository(session).list_by_user(ctx.user_id)
     except Exception:
         # 查询故障对用户只给友好提示（堆栈进日志），不让异常打断SSE流
         logger.exception("理赔查询失败，user_id=%s", ctx.user_id)
@@ -195,15 +197,15 @@ async def human_handoff_node(
     ticket_no = generate_ticket_no()
 
     try:
-        ticket = await HandoffTicketRepository(ctx.session).create(
-            ticket_no=ticket_no,
-            user_id=ctx.user_id,
-            thread_id=thread_id,
-            summary=build_request_summary(state["messages"]),
-        )
-        # 工单必须在节点内提交才算落库（SSE 链路没有外层提交）；
-        # 测试接缝的外层事务会把这次 commit 降级为 SAVEPOINT，回滚约定不受影响
-        await ctx.session.commit()
+        # 短事务内建单并显式提交；失败由 session.begin() 自动回滚，
+        # 测试接缝的外层事务会把这次提交降级为 SAVEPOINT，回滚约定不受影响
+        async with ctx.session_factory() as session, session.begin():
+            ticket = await HandoffTicketRepository(session).create(
+                ticket_no=ticket_no,
+                user_id=ctx.user_id,
+                thread_id=thread_id,
+                summary=build_request_summary(state["messages"]),
+            )
     except Exception:
         # 建单故障对用户只给友好提示（堆栈进日志），不让异常打断SSE流
         logger.exception("人工工单创建失败，user_id=%s", ctx.user_id)

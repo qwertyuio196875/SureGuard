@@ -1,0 +1,40 @@
+Using selector: SelectSelector
+INFO:     Started server process [19276]
+INFO:     Waiting for application startup.
+[2m2026-12-31 23:11:00[0m [[32m[1minfo     [0m] [1m【SureGuard】应用启动中...           [0m [[0m[1m[34mapp.main[0m][0m
+select pg_catalog.version()
+[raw sql] ()
+select current_schema()
+[raw sql] ()
+show standard_conforming_strings
+[raw sql] ()
+BEGIN (implicit)
+SELECT 1
+[generated in 0.00016s] ()
+ROLLBACK
+[2m2026-12-31 23:11:00[0m [[32m[1minfo     [0m] [1m数据库连接池初始化成功~✅️                [0m [[0m[1m[34mapp.infra.database[0m][0m
+[2m2026-12-31 23:11:00[0m [[32m[1minfo     [0m] [1mCheckpointer初始化成功~✅️          [0m [[0m[1m[34mapp.infra.checkpointer[0m][0m
+[2m2026-12-31 23:11:00[0m [[32m[1minfo     [0m] [1m保险顾问Agent初始化完毕~✅️             [0m [[0m[1m[34mapp.agents.insurance_advisor[0m][0m
+INFO:     Application startup complete.
+INFO:     Uvicorn running on http://127.0.0.1:58102 (Press CTRL+C to quit)
+[2m2026-12-31 23:11:01[0m [[32m[1minfo     [0m] [1m执行健康检查                        [0m [[0m[1m[34mapp.main[0m][0m
+BEGIN (implicit)
+INSERT INTO chat_threads (id, user_id, title) VALUES ($1::UUID, $2::BIGINT, $3::VARCHAR) RETURNING chat_threads.created_at, chat_threads.updated_at
+[generated in 0.00014s] (UUID('ebafb421-decd-4e4c-9560-29b9b14e2d87'), 1, '[bench-seed] 压测预置会话-0')
+COMMIT
+BEGIN (implicit)
+INSERT INTO chat_threads (id, user_id, title) VALUES ($1::UUID, $2::BIGINT, $3::VARCHAR) RETURNING chat_threads.created_at, chat_threads.updated_at
+[cached since 0.01023s ago] (UUID('95d498ba-53a3-4715-a9f7-557ea7f972b2'), 1, '[bench-seed] 压测预置会话-1')
+COMMIT
+BEGIN (implicit)
+INSERT INTO chat_threads (id, user_id, title) VALUES ($1::UUID, $2::BIGINT, $3::VARCHAR) RETURNING chat_threads.created_at, chat_threads.updated_at
+[cached since 0.01672s ago] (UUID('658f87c7-0d6e-4bff-a1fe-79f0823a8dd4'), 1, '[bench-seed] 压测预置会话-2')
+COMMIT
+BEGIN (implicit)
+INSERT INTO chat_threads (id, user_id, title) VALUES ($1::UUID, $2::BIGINT, $3::VARCHAR) RETURNING chat_threads.created_at, chat_threads.updated_at
+[cached since 0.04985s ago] (UUID('f802bf1d-863c-4238-8f4b-3116205a794a'), 1, '[bench-seed] 压测预置会话-3')
+COMMIT
+BEGIN (implicit)
+INSERT INTO chat_threads (id, user_id, title) VALUES ($1::UUID, $2::BIGINT, $3::VARCHAR) RETURNING chat_threads.created_at, chat_threads.updated_at
+[cached since 0.08912s ago] (UUID('0bc1c88f-8d7c-4396-b3e9-f914cb60ad19'), 1, '[bench-seed] 压测预置会话-4')
+COMMIT

@@ -3,7 +3,7 @@ from typing import Literal
 
 from langgraph.graph import MessagesState
 from pydantic import BaseModel, Field
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 # 路由意图常量
 Intent = Literal[
@@ -36,9 +36,9 @@ class InsuranceAgentState(MessagesState):
 class AgentContext:
     """图运行期上下文：只由服务端在已校验登录的请求链路上注入。
 
-    身份与数据库 session 不经模型传参，节点据此拒绝消息中的他人标识；
-    session 与 ChatService 同一事务，测试接缝的回滚约定可传导到节点。
+    身份与数据库会话工厂不经模型传参，节点据此拒绝消息中的他人标识；
+    节点用工厂按需开短会话并立即释放，测试接缝的回滚约定可传导到节点。
     """
 
     user_id: int
-    session: AsyncSession
+    session_factory: async_sessionmaker[AsyncSession]

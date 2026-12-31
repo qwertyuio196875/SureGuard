@@ -1,10 +1,10 @@
 from typing import Annotated
 
-from sqlalchemy.ext.asyncio import AsyncSession
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker
 
 from fastapi import APIRouter, Depends, Request, Header
 from fastapi.sse import EventSourceResponse, ServerSentEvent
-from app.infra.database import get_session
+from app.infra.database import get_session_factory
 from .schema import ChatRequest
 from .service import ChatService
 
@@ -13,11 +13,11 @@ router = APIRouter(prefix="/api/v1/chat", tags=["与AI对话接口"])
 
 def get_chat_service(
     request: Request,
-    session: AsyncSession = Depends(get_session)
+    session_factory: async_sessionmaker[AsyncSession] = Depends(get_session_factory),
 ):
     # 1.创建ChatService
     agent = request.app.state.agent
-    return ChatService(session, agent)
+    return ChatService(session_factory, agent)
 
 # sse两步走：
 # 1.响应类型response_class=EventSourceResponse，标记响应格式是event_stream格式

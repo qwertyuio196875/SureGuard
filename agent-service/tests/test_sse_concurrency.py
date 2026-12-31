@@ -2,7 +2,7 @@
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 
 from app.core.config import settings
-from app.infra.database import get_session
+from app.infra.database import get_session, get_session_factory
 from app.main import app
 from scripts.sse_concurrency import run_sse_concurrency
 
@@ -19,23 +19,32 @@ async def _make_small_pool(pool_size: int, pool_timeout: float):
     return engine, async_sessionmaker(bind=engine, expire_on_commit=False, autoflush=False)
 
 
-async def test_sse_probe_all_completes_when_concurrency_within_pool():
-    engine, factory = await _make_small_pool(pool_size=2, pool_timeout=1.0)
+async def _probe(engine, factory, concurrency: int, delay: float, chunk_count: int):
+    previous_override = app.dependency_overrides.get(get_session_factory)
+    app.dependency_overrides[get_session_factory] = lambda: factory
     try:
-        result = await run_sse_concurrency(
+        return await run_sse_concurrency(
             app=app,
             get_session_dependency=get_session,
             session_factory=factory,
             engine=engine,
-            concurrency=2,
-            chunk_delay_seconds=0.02,
-            chunk_count=2,
+            concurrency=concurrency,
+            chunk_delay_seconds=delay,
+            chunk_count=chunk_count,
             request_timeout_seconds=5.0,
             max_overflow=0,
-            pool_timeout_seconds=1.0,
+            pool_timeout_seconds=0.2,
         )
     finally:
+        app.dependency_overrides.pop(get_session_factory, None)
+        if previous_override is not None:
+            app.dependency_overrides[get_session_factory] = previous_override
         await engine.dispose()
+
+
+async def test_sse_probe_all_completes_when_concurrency_within_pool():
+    engine, factory = await _make_small_pool(pool_size=2, pool_timeout=1.0)
+    result = await _probe(engine, factory, concurrency=2, delay=0.02, chunk_count=2)
 
     assert result.completed == 2
     assert result.failed == 0
@@ -43,24 +52,13 @@ async def test_sse_probe_all_completes_when_concurrency_within_pool():
     assert result.engine_pool_size == 2
 
 
-async def test_sse_probe_reports_pool_timeout_when_concurrency_exceeds_pool():
+async def test_sse_probe_completes_when_stream_releases_connection():
+    """1 连接小池 6 条并发慢流：归属校验后释放连接，全部完成且无池超时。"""
     engine, factory = await _make_small_pool(pool_size=1, pool_timeout=0.2)
-    try:
-        result = await run_sse_concurrency(
-            app=app,
-            get_session_dependency=get_session,
-            session_factory=factory,
-            engine=engine,
-            concurrency=6,
-            chunk_delay_seconds=0.15,
-            chunk_count=4,
-            request_timeout_seconds=4.0,
-            max_overflow=0,
-            pool_timeout_seconds=0.2,
-        )
-    finally:
-        await engine.dispose()
+    result = await _probe(engine, factory, concurrency=6, delay=0.05, chunk_count=3)
 
-    assert result.completed + result.failed == 6
-    assert result.pool_timeout_failures > 0, result.error_types
-    assert result.failed > 0
+    assert result.completed == 6, result.error_types
+    assert result.failed == 0, result.error_types
+    assert result.pool_timeout_failures == 0, result.error_types
+    assert result.peak_db_pool_checked_out_connections <= 1
+    assert result.peak_active_sse_streams >= 2

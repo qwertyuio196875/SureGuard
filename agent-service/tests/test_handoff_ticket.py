@@ -34,12 +34,12 @@ async def _handoff_graph(monkeypatch):
     return await init_insurance_agent(InMemorySaver())
 
 
-async def test_handoff_creates_ticket_row_and_returns_number(db_session, monkeypatch):
+async def test_handoff_creates_ticket_row_and_returns_number(db_session, session_factory, monkeypatch):
     """命中转人工：工单落库（用户/会话/摘要/状态/时间齐全），回复含与库中一致的受理编号，轨迹记录建单动作。"""
     await _seed_user(db_session, TEST_USER_ID)
 
     graph = await _handoff_graph(monkeypatch)
-    result = await _ask(graph, HANDOFF_THREAD_ID, _REQUEST, db_session)
+    result = await _ask(graph, HANDOFF_THREAD_ID, _REQUEST, session_factory)
 
     reply = result["messages"][-1].text
     match = re.search(r"HT-\d{8}-[0-9A-F]{8}", reply)
@@ -67,7 +67,7 @@ async def test_handoff_creates_ticket_row_and_returns_number(db_session, monkeyp
 
     assert result["trace_actions"] == [f"创建人工工单（{ticket_no}）"]
 
-    # 同事务证明：节点若绕开注入 session 自开全局连接写入，
+    # 同事务证明：节点若绕开注入的会话工厂自开全局连接写入，
     # 另一条连接就能看到行——这里必须看不到
     async with engine.connect() as probe:
         count = (await probe.execute(
