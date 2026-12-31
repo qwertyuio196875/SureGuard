@@ -53,3 +53,10 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+markers = [
+    "unit: 不依赖外部服务的纯逻辑测试",
+    "integration: 依赖 PostgreSQL/Redis 等真实服务的集成测试",
+    "perf: 耗时或压测相关用例，默认排除",
+]
+# 未标记用例默认归入功能测试照常运行，只排除 perf
+addopts = "-m 'not perf'"
