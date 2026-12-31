@@ -8,18 +8,67 @@
 注意：不运行 app 的 lifespan（不 init_checkpointer、不 init_insurance_agent），
 启动接缝只依赖 Postgres 可连，模型调用全部走 mock。
 """
-import os
+import atexit  # noqa: E402
+import os  # noqa: E402
+from pathlib import Path  # noqa: E402
+from urllib.parse import unquote, urlsplit  # noqa: E402
 
-# app-service/.env 里 DB_HOST=192.168.150.101 不可达；pydantic-settings 中
-# 进程环境变量优先于 env_file，且 engine 在 app.infra.database 导入时就创建，
-# 必须在导入任何 app 模块之前覆盖。不动 .env。
-os.environ["DB_HOST"] = "localhost"
+# 数据库连接必须在导入任何 app 模块之前确定：engine 在 app.infra.database 导入时就创建，
+# 而 pydantic-settings 中进程环境变量优先于 .env。测试不再依赖本机预装的 PostgreSQL：
+#   1) 显式设置了 TEST_DATABASE_URL 时直接用它（本地已起好的库 / CI service container）；
+#   2) 否则用 Testcontainers 拉起 postgres:16，并把 deploy/postgres/init 下的建表与种子
+#      脚本挂进 /docker-entrypoint-initdb.d，由容器首启自动执行；
+#   3) 两者都不可用时回退到 localhost:5432（沿用旧行为，需本机已有同结构数据库）。
+_REPO_ROOT = Path(__file__).resolve().parents[2]
+_INIT_SQL_DIR = _REPO_ROOT / "deploy" / "postgres" / "init"
+
+
+def _apply_db_env_from_url(url: str) -> None:
+    """把连接串拆成 app.core.config 认的 DB_* 环境变量。"""
+    parts = urlsplit(url)
+    os.environ["DB_HOST"] = parts.hostname or "localhost"
+    os.environ["DB_PORT"] = str(parts.port or 5432)
+    os.environ["DB_NAME"] = parts.path.lstrip("/") or "insurance"
+    if parts.username:
+        os.environ["DB_USER"] = unquote(parts.username)
+    # 显式写入（哪怕是空串），避免落回 .env 里的旧密码
+    os.environ["DB_PASSWORD"] = unquote(parts.password or "")
+
+
+def _start_postgres_container() -> str | None:
+    """有 Docker 时用 Testcontainers 起一个已初始化 schema 与种子数据的 postgres:16。"""
+    try:
+        from testcontainers.community.postgres import PostgresContainer
+    except ImportError:
+        return None
+    try:
+        container = PostgresContainer(
+            "postgres:16",
+            username="insurance",
+            password="insurance",
+            dbname="insurance",
+        )
+        container.with_volume_mapping(
+            str(_INIT_SQL_DIR), "/docker-entrypoint-initdb.d", "ro"
+        )
+        container.start()
+    except Exception as exc:  # Docker 未启动 / 拉镜像失败等，回退到本地库
+        print(f"[conftest] Testcontainers 启动失败，回退到 TEST_DATABASE_URL 或 localhost：{exc}")
+        return None
+    atexit.register(container.stop)
+    return container.get_connection_url()
+
+
+_test_database_url = os.environ.get("TEST_DATABASE_URL") or _start_postgres_container()
+if _test_database_url:
+    _apply_db_env_from_url(_test_database_url)
+else:
+    os.environ["DB_HOST"] = "localhost"
 
 import json  # noqa: E402
 from collections.abc import AsyncIterator  # noqa: E402
 import sys  # noqa: E402
 import types  # noqa: E402
-from pathlib import Path  # noqa: E402
 
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
@@ -31,7 +80,8 @@ from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
 # __path__ 指回真实目录，子模块（如 app.rag.models 的 ParentChunk）照常真实导入。
 _rag_stub = types.ModuleType("app.rag")
 _rag_stub.__path__ = [str(Path(__file__).resolve().parents[1] / "app" / "rag")]
-_rag_stub.retriever = None  # 仅被 tools 的函数体内引用，冒烟不触发；切片可按需替换 fake
+_rag_stub.retriever = None  # 旧导入路径（from app.rag import retriever）的兼容占位
+_rag_stub.get_retriever = lambda: None  # tools.py 现从包级导入 get_retriever；冒烟不触发，需要时可按需替换 fake
 _rag_stub.close_rag = lambda: None  # 仅 lifespan 关闭时引用，接缝不跑 lifespan
 sys.modules["app.rag"] = _rag_stub
 
