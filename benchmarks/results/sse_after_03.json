@@ -1,0 +1,22 @@
+{
+  "concurrency": 16,
+  "pool_size": 2,
+  "max_overflow": 0,
+  "pool_timeout_seconds": 2.0,
+  "chunk_delay_seconds": 0.25,
+  "chunk_count": 8,
+  "request_timeout_seconds": 8.0,
+  "completed": 16,
+  "failed": 0,
+  "pool_timeout_failures": 0,
+  "request_timeout_failures": 0,
+  "other_failures": 0,
+  "error_types": {},
+  "peak_db_pool_checked_out_connections": 2.0,
+  "peak_db_pool_overflow": 0.0,
+  "peak_active_sse_streams": 16.0,
+  "engine_pool_size": 2,
+  "metrics_samples": 135,
+  "elapsed_seconds": 2.22,
+  "timeout_failures": 0
+}

@@ -41,6 +41,10 @@ async def get_session() -> AsyncGenerator[AsyncSession, None]:
     async with AsyncSessionFactory() as session:
         yield session
 
+def get_session_factory() -> async_sessionmaker[AsyncSession]:
+    """提供短会话工厂，供 SSE 归属校验与 Agent 节点按需开关会话，不长持连接。"""
+    return AsyncSessionFactory
+
 # 5. 释放数据库连接池
 async def close_database() -> None:
     """ 关闭数据库引擎并释放连接池中的连接。应在应用关闭时调用。"""

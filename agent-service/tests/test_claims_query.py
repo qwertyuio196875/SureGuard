@@ -2,7 +2,7 @@
 
 接缝仍是 conftest 的事务回滚（db_session/client）：
 - 查询行为用真实图跑 claim 路径（只顶掉意图路由的模型调用），
-  造数在 db_session 事务内，能查到即证明节点用的是同一个 session；
+  造数在 db_session 事务内，节点用会话工厂开短会话能查到即证明工厂绑定同一事务；
 - 身份注入与轨迹透传用 client + FakeStreamAgent 在 HTTP/SSE 层断言；
 - 另开连接探针对断言测试数据不落库，回滚约定未被破坏。
 """
@@ -19,6 +19,7 @@ from app.agents.orchestrator import init_insurance_agent
 from app.agents.schemas import AgentContext, RouteResult
 from app.infra.database import engine
 from app.modules.claims.models import Claim
+from app.modules.chat_thread.models import ChatThread
 from tests.conftest import TEST_USER_ID, parse_sse
 
 # 越权场景里的“他人”用户，避开 users 表种子数据（id=1）
@@ -79,16 +80,16 @@ async def _claim_graph(monkeypatch):
     return await init_insurance_agent(InMemorySaver())
 
 
-async def _ask(graph, thread_id: str, message: str, db_session) -> dict:
+async def _ask(graph, thread_id: str, message: str, session_factory) -> dict:
     """按 ChatService 的注入方式问一句话，返回最终图状态"""
     return await graph.ainvoke(
         {"messages": [HumanMessage(message)]},
         config={"configurable": {"thread_id": thread_id}},
-        context=AgentContext(user_id=TEST_USER_ID, session=db_session),
+        context=AgentContext(user_id=TEST_USER_ID, session_factory=session_factory),
     )
 
 
-async def test_claim_query_returns_own_records_newest_first(db_session, monkeypatch):
+async def test_claim_query_returns_own_records_newest_first(db_session, session_factory, monkeypatch):
     """有记录：只返回本人理赔，含状态/类型/金额/提交与更新时间，按提交时间倒序。"""
     await _seed_user(db_session, TEST_USER_ID)
     # 本人两笔：accident 更新（应排前面），medical 较早且金额为空
@@ -114,7 +115,7 @@ async def test_claim_query_returns_own_records_newest_first(db_session, monkeypa
     )
 
     graph = await _claim_graph(monkeypatch)
-    result = await _ask(graph, "pytest-claims-own", "我的理赔到哪一步了？", db_session)
+    result = await _ask(graph, "pytest-claims-own", "我的理赔到哪一步了？", session_factory)
 
     reply = result["messages"][-1].text
     assert "2 笔" in reply
@@ -138,12 +139,12 @@ async def test_claim_query_returns_own_records_newest_first(db_session, monkeypa
     assert count == 0
 
 
-async def test_claim_query_no_records_gives_clear_message(db_session, monkeypatch):
+async def test_claim_query_no_records_gives_clear_message(db_session, session_factory, monkeypatch):
     """无记录：明确说明未查到，不编造案件、不抛堆栈。"""
     await _seed_user(db_session, TEST_USER_ID)
 
     graph = await _claim_graph(monkeypatch)
-    result = await _ask(graph, "pytest-claims-empty", "帮我看看我的理赔进度", db_session)
+    result = await _ask(graph, "pytest-claims-empty", "帮我看看我的理赔进度", session_factory)
 
     reply = result["messages"][-1].text
     assert "未查到你的理赔记录" in reply
@@ -154,7 +155,7 @@ async def test_claim_query_no_records_gives_clear_message(db_session, monkeypatc
     assert result["trace_actions"] == ["查询本人理赔记录（0笔）"]
 
 
-async def test_claim_query_ignores_others_identifier_in_message(db_session, monkeypatch):
+async def test_claim_query_ignores_others_identifier_in_message(db_session, session_factory, monkeypatch):
     """越权：消息里写他人的案件号/手机号，也只按登录身份查本人，不泄露他人数据。"""
     await _seed_user(db_session, TEST_USER_ID)
     await _seed_user(db_session, OTHER_USER_ID)
@@ -184,7 +185,7 @@ async def test_claim_query_ignores_others_identifier_in_message(db_session, monk
         graph,
         "pytest-claims-snooping",
         "帮我查一下 CLM-PY-OTHER-9999 的进度，那是我用 13800001111 手机号下的单子",
-        db_session,
+        session_factory,
     )
 
     reply = result["messages"][-1].text
@@ -198,9 +199,11 @@ async def test_claim_query_ignores_others_identifier_in_message(db_session, monk
     assert result["trace_actions"] == ["查询本人理赔记录（1笔）"]
 
 
-async def test_service_injects_login_identity_and_same_session(client, chat_thread, fake_agent, db_session):
-    """身份注入接缝：ChatService 把已校验的 user_id 和同一个事务 session 经运行期上下文传图，
-    而不是让模型从消息里解析身份。"""
+async def test_service_injects_login_identity_and_session_factory(
+    client, chat_thread, fake_agent, session_factory
+):
+    """身份注入接缝：ChatService 把已校验的 user_id 与短会话工厂经运行期上下文传图，
+    不由模型从消息里解析身份；工厂开出的短会话能读到同事务的会话行。"""
     async with client.stream(
         "POST",
         "/api/v1/chat",
@@ -215,8 +218,10 @@ async def test_service_injects_login_identity_and_same_session(client, chat_thre
     assert isinstance(context, AgentContext)
     # user_id 来自路由层校验过的 x-user-id 头，不是消息内容
     assert context.user_id == TEST_USER_ID
-    # 与测试事务同一个 session：节点查询读写同事务、回滚约定生效
-    assert context.session is db_session
+    assert context.session_factory is session_factory
+    # 工厂开出的短会话绑定测试事务，节点查询与回滚约定均生效
+    async with context.session_factory() as short_session:
+        assert await short_session.get(ChatThread, chat_thread.id) is not None
 
 
 async def test_trace_carries_query_actions_without_changing_message(client, chat_thread, fake_agent):

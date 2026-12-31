@@ -65,6 +65,7 @@ if _test_database_url:
 else:
     os.environ["DB_HOST"] = "localhost"
 
+import asyncio  # noqa: E402
 import json  # noqa: E402
 from collections.abc import AsyncIterator  # noqa: E402
 import sys  # noqa: E402
@@ -72,7 +73,7 @@ import types  # noqa: E402
 
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy.ext.asyncio import AsyncSession  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker  # noqa: E402
 
 # app/rag/__init__.py 在导入时就建 Milvus 连接，而 app.main 的导入链
 # （agents.tools -> app.rag.models）会触发它——真实服务部署环境有 Milvus，
@@ -85,7 +86,7 @@ _rag_stub.get_retriever = lambda: None  # tools.py 现从包级导入 get_retrie
 _rag_stub.close_rag = lambda: None  # 仅 lifespan 关闭时引用，接缝不跑 lifespan
 sys.modules["app.rag"] = _rag_stub
 
-from app.infra.database import engine, get_session  # noqa: E402
+from app.infra.database import engine, get_session, get_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.chat_thread.models import ChatThread  # noqa: E402
 
@@ -108,11 +109,13 @@ class FakeStreamAgent:
     """
 
     def __init__(self, chunks=("你好，", "这是 fake agent 的回复。"), workflow=None,
-                 trace_actions=None):
+                 trace_actions=None, chunk_delay: float = 0.0):
         self.chunks = chunks
         self.workflow = workflow
         # 工单03：模拟节点写入图状态的执行动作，None 时事件形状与工单02完全一致
         self.trace_actions = trace_actions
+        # 慢速模式：每个事件前等待，用于验证推流期间不占用数据库连接
+        self.chunk_delay = chunk_delay
         # 记录每次调用的入参，供后续切片断言 input/config
         self.calls: list[dict] = []
 
@@ -134,14 +137,15 @@ class FakeStreamAgent:
                 "method": "values",
                 "params": {"namespace": [], "data": snapshot},
             })
-        return _FakeRunStream(events)
+        return _FakeRunStream(events, chunk_delay=self.chunk_delay)
 
 
 class _FakeRunStream:
     """模拟 AsyncGraphRunStream：await 得到自身，再作为异步事件源被迭代。"""
 
-    def __init__(self, events):
+    def __init__(self, events, chunk_delay: float = 0.0):
         self._events = events
+        self._chunk_delay = chunk_delay
 
     def __await__(self):
         async def _resolve():
@@ -151,6 +155,8 @@ class _FakeRunStream:
     def __aiter__(self) -> AsyncIterator[dict]:
         async def _gen() -> AsyncIterator[dict]:
             for event in self._events:
+                if self._chunk_delay > 0:
+                    await asyncio.sleep(self._chunk_delay)
                 yield event
         return _gen()
 
@@ -177,6 +183,22 @@ async def db_session() -> AsyncIterator[AsyncSession]:
 
 
 @pytest_asyncio.fixture
+async def session_factory(
+    db_session: AsyncSession,
+) -> async_sessionmaker[AsyncSession]:
+    """绑定到测试外层事务的会话工厂，供服务与节点短会话复用。
+
+    create_savepoint 让短会话的 commit 只释放 SAVEPOINT，随测试外层事务一并回滚。
+    """
+    return async_sessionmaker(
+        bind=db_session.bind,
+        expire_on_commit=False,
+        autoflush=False,
+        join_transaction_mode="create_savepoint",
+    )
+
+
+@pytest_asyncio.fixture
 async def chat_thread(db_session: AsyncSession) -> ChatThread:
     """事务内创建一条属于 TEST_USER_ID 的会话，满足路由归属校验。"""
     thread = ChatThread(user_id=TEST_USER_ID, title="[pytest] 接缝冒烟会话")
@@ -194,13 +216,15 @@ async def fake_agent() -> FakeStreamAgent:
 @pytest_asyncio.fixture
 async def client(
     db_session: AsyncSession,
+    session_factory: async_sessionmaker[AsyncSession],
     chat_thread: ChatThread,
     fake_agent: FakeStreamAgent,
 ) -> AsyncIterator[AsyncClient]:
     """驱动 SSE 端点的 HTTP 客户端。
 
-    - get_session 依赖被替换为事务内的同一个 session，
-      读己方写入（chat_thread）在同事务内直接可见；
+    - get_session 依赖被替换为事务内的同一个 session（非流式接口仍走它）；
+    - get_session_factory 依赖被替换为绑定测试事务的会话工厂，
+      归属校验与节点短会话可读到未提交的 chat_thread，且随测试回滚；
     - app.state.agent 被替换为 fake_agent，lifespan 不执行。
     """
     async def override_get_session() -> AsyncIterator[AsyncSession]:
@@ -208,6 +232,7 @@ async def client(
 
     app.state.agent = fake_agent
     app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
     try:
         transport = ASGITransport(app=app)
         async with AsyncClient(transport=transport, base_url="http://testserver") as ac:
