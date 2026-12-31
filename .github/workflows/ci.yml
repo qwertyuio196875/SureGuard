@@ -27,7 +27,7 @@ jobs:
         run: uv sync --dev
 
       # 测试开箱自举：conftest 用 Testcontainers 拉起 postgres:16，
-      # 把 deploy/postgres/init/*.sql 挂进 /docker-entrypoint-initdb.d 自动建表与灌种子数据。
+      # 再执行 alembic upgrade head 建表与灌种子数据（TEST_DATABASE_URL 指向已有库时同理）。
       # 模型调用全部由 FakeStreamAgent / monkeypatch 顶掉，不需要任何 API Key 或 Secret。
       # GitHub 托管 runner 自带 Docker，可直接运行；本地无 Docker 时设 TEST_DATABASE_URL 指向已有库。
       - name: Run tests

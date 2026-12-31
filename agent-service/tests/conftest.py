@@ -16,11 +16,10 @@ from urllib.parse import unquote, urlsplit  # noqa: E402
 # 数据库连接必须在导入任何 app 模块之前确定：engine 在 app.infra.database 导入时就创建，
 # 而 pydantic-settings 中进程环境变量优先于 .env。测试不再依赖本机预装的 PostgreSQL：
 #   1) 显式设置了 TEST_DATABASE_URL 时直接用它（本地已起好的库 / CI service container）；
-#   2) 否则用 Testcontainers 拉起 postgres:16，并把 deploy/postgres/init 下的建表与种子
-#      脚本挂进 /docker-entrypoint-initdb.d，由容器首启自动执行；
-#   3) 两者都不可用时回退到 localhost:5432（沿用旧行为，需本机已有同结构数据库）。
+#   2) 否则用 Testcontainers 拉起 postgres:16（不再挂 init SQL 卷）；
+# 两者都通过 Alembic upgrade head 初始化 schema 与种子；未 stamp 的已有旧库先 stamp 0001_baseline。
 _REPO_ROOT = Path(__file__).resolve().parents[2]
-_INIT_SQL_DIR = _REPO_ROOT / "deploy" / "postgres" / "init"
+_ALEMBIC_INI = _REPO_ROOT / "agent-service" / "alembic.ini"
 
 
 def _apply_db_env_from_url(url: str) -> None:
@@ -36,7 +35,7 @@ def _apply_db_env_from_url(url: str) -> None:
 
 
 def _start_postgres_container() -> str | None:
-    """有 Docker 时用 Testcontainers 起一个已初始化 schema 与种子数据的 postgres:16。"""
+    """有 Docker 时用 Testcontainers 起一个空的 postgres:16，由 Alembic 初始化。"""
     try:
         from testcontainers.community.postgres import PostgresContainer
     except ImportError:
@@ -48,9 +47,6 @@ def _start_postgres_container() -> str | None:
             password="insurance",
             dbname="insurance",
         )
-        container.with_volume_mapping(
-            str(_INIT_SQL_DIR), "/docker-entrypoint-initdb.d", "ro"
-        )
         container.start()
     except Exception as exc:  # Docker 未启动 / 拉镜像失败等，回退到本地库
         print(f"[conftest] Testcontainers 启动失败，回退到 TEST_DATABASE_URL 或 localhost：{exc}")
@@ -59,9 +55,40 @@ def _start_postgres_container() -> str | None:
     return container.get_connection_url()
 
 
+def _upgrade_database() -> None:
+    """执行 Alembic 迁移；已有旧结构但未 stamp 的库先 stamp baseline，避免重复建表。"""
+    from urllib.parse import quote_plus
+
+    import sqlalchemy as sa
+    from alembic import command
+    from alembic.config import Config
+
+    # 显式拼库名：app 的 DatabaseSettings.build_url 漏 path，不能直接复用
+    url = (
+        f"postgresql+psycopg://{quote_plus(os.environ['DB_USER'])}:"
+        f"{quote_plus(os.environ.get('DB_PASSWORD', ''))}@"
+        f"{os.environ.get('DB_HOST', 'localhost')}:{os.environ.get('DB_PORT', '5432')}/"
+        f"{os.environ.get('DB_NAME', 'insurance')}"
+    )
+    cfg = Config(str(_ALEMBIC_INI))
+    cfg.attributes["connection_url"] = url
+    engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
+    try:
+        with engine.connect() as conn:
+            inspector = sa.inspect(conn)
+            has_business = inspector.has_table("products")
+            has_alembic = inspector.has_table("alembic_version")
+        if has_business and not has_alembic:
+            command.stamp(cfg, "0001_baseline")
+        command.upgrade(cfg, "head")
+    finally:
+        engine.dispose()
+
+
 _test_database_url = os.environ.get("TEST_DATABASE_URL") or _start_postgres_container()
 if _test_database_url:
     _apply_db_env_from_url(_test_database_url)
+    _upgrade_database()
 else:
     os.environ["DB_HOST"] = "localhost"
 

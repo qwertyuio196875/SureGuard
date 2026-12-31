@@ -39,7 +39,7 @@ DUMMY_KEYS = {
 
 
 def build_docker_run_command(
-    *, container_name: str, db_port: int, init_sql_dir: Path
+    *, container_name: str, db_port: int
 ) -> list[str]:
     """构造隔离压测 Postgres 容器命令；库名与用户名一致以兼容 build_url 漏 path 的已知行为。"""
     return [
@@ -48,7 +48,6 @@ def build_docker_run_command(
         "-e", "POSTGRES_PASSWORD=insurance",
         "-e", "POSTGRES_DB=insurance",
         "-p", f"{db_port}:5432",
-        "-v", f"{init_sql_dir.as_posix()}:/docker-entrypoint-initdb.d:ro",
         "postgres:16",
     ]
 
@@ -267,7 +266,6 @@ def main(argv: list[str] | None = None) -> int:
     result_dir = _REPO_ROOT / "benchmarks" / "results" / args.tag
     result_dir.mkdir(parents=True, exist_ok=True)
     base_url = f"http://127.0.0.1:{args.app_port}"
-    init_sql_dir = _REPO_ROOT / "deploy" / "postgres" / "init"
     db_env = {
         "DB_HOST": "127.0.0.1",
         "DB_PORT": str(args.db_port),
@@ -294,12 +292,25 @@ def main(argv: list[str] | None = None) -> int:
             build_docker_run_command(
                 container_name=args.container_name,
                 db_port=args.db_port,
-                init_sql_dir=init_sql_dir,
             ),
             check=True, capture_output=True, text=True,
         )
         container_created = True
         print(f"[bench] Postgres 容器 {args.container_name} 已启动，端口 {args.db_port}")
+
+        # 与 pytest 一致，通过 Alembic 迁移初始化 schema 与种子（等待 PG 就绪）
+        migrate_env = {**os.environ, **db_env}
+        for attempt in range(20):
+            proc = subprocess.run(
+                [sys.executable, "-m", "alembic", "upgrade", "head"],
+                cwd=_SERVICE_DIR, env=migrate_env, capture_output=True, text=True,
+            )
+            if proc.returncode == 0:
+                break
+            if attempt == 19:
+                raise RuntimeError(f"alembic upgrade head 失败：{proc.stderr}")
+            time.sleep(0.5)
+        print("[bench] Alembic upgrade head 完成")
 
         # 2. 本地真实 uvicorn（离线哑值 key，lifespan 不联网）
         uvicorn_env = _no_proxy_env(extra_proxy=False)
@@ -412,7 +423,7 @@ def main(argv: list[str] | None = None) -> int:
         "postgres_container": _docker_inspect(args.container_name) if args.keep_container else {
             "image": "postgres:16",
             "host_port": args.db_port,
-            "init_sql_dir": "deploy/postgres/init",
+            "init_method": "alembic upgrade head",
             "note": "容器已在采集结束后清理",
         },
         "app_pool_config": {

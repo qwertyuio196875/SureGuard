@@ -16,7 +16,7 @@ cd E:\sureguard-worktrees\02-benchmark\agent-service
 .\.venv\Scripts\python.exe scripts\run_benchmark.py --tag after
 ```
 
-`run_benchmark.py` 自动完成：启动隔离 `postgres:16` 容器（挂载 `deploy/postgres/init`，库名与 `DB_USER` 均为 `insurance` 以兼容 `build_url` 漏 `path` 的已知行为）→ 启动本地真实 `uvicorn app.main:app`（离线哑值 LLM key，不联网）→ 预置 5 条会话 → 运行 Locust → 采集 `/metrics` → 运行 SSE 长流并发脚本 → 清理容器与服务 → 写 `environment.json` 与 `summary.md`。
+`run_benchmark.py` 自动完成：启动隔离 `postgres:16` 容器并执行 `alembic upgrade head`（库名与 `DB_USER` 均为 `insurance` 以兼容 `build_url` 漏 `path` 的已知行为）→ 启动本地真实 `uvicorn app.main:app`（离线哑值 LLM key，不联网）→ 预置 5 条会话 → 运行 Locust → 采集 `/metrics` → 运行 SSE 长流并发脚本 → 清理容器与服务 → 写 `environment.json` 与 `summary.md`。
 
 常用参数：`--users 30 --spawn-rate 10 --run-time 45s --app-port 58101 --db-port 55432 --container-name sureguard-bench-pg --keep-container`；SSE 侧参数 `--sse-concurrency 16 --sse-pool-size 2 --sse-max-overflow 0 --sse-pool-timeout 2 --sse-chunk-delay 0.25 --sse-chunks 8 --sse-request-timeout 8`。只跑单一场景可加 `--skip-locust` 或 `--skip-sse`。
 
@@ -58,3 +58,12 @@ perf 标记的 pytest 入口（默认 `pytest` 排除）：
 ## 结果文件
 
 `locust_stats.csv`（含 `Total` 行与每个端点行）、`locust_stats_history.csv`、`locust_failures.csv`、`locust_summary.json`、`locust_output.txt`、`metrics_after_locust.txt`、`metrics_snapshot.json`、`sse_concurrency.json`、`environment.json`、`summary.md`、`uvicorn.log`。
+
+## 数据库初始化（Alembic）
+
+测试容器（`tests/conftest.py`）、`deploy/docker-compose.yml` 的 postgres 与本脚本均已不再挂载 `deploy/postgres/init` 到 `/docker-entrypoint-initdb.d`，统一由 Alembic baseline 迁移 `0001_baseline` 读取这 3 个 SQL 文件执行（单一事实源）。详见 `alembic/README.md`：
+
+- 新库：`cd agent-service && alembic upgrade head`（环境变量 `DB_HOST/DB_PORT/DB_NAME/DB_USER/DB_PASSWORD`，也可设 `ALEMBIC_DATABASE_URL`）。
+- 已有旧结构库（未 stamp）：`alembic stamp 0001_baseline && alembic upgrade head`。
+- 降级：`alembic downgrade base`。
+- LangGraph checkpoint 表仍由应用启动时的 `init_checkpointer` 负责，不属于 Alembic 管理范围。
