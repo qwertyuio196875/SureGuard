@@ -23,6 +23,10 @@ _SQL_FILES = (
     "03-handoff-tickets.sql",
 )
 _BASELINE_REVISION = "0001_baseline"
+_HEAD_REVISION = "0002_query_indexes"
+# head 相对 init SQL 的索引变化：新增两个查询覆盖索引，删除被最左前缀覆盖的旧理赔索引
+_INDEXES_REMOVED = {"idx_claims_user"}
+_INDEXES_ADDED = {"idx_claims_user_submitted", "idx_products_active_candidates"}
 
 
 def _psycopg_url(url: str) -> str:
@@ -87,6 +91,15 @@ def _schema_snapshot(url: str) -> tuple[set[str], set[str], set[str]]:
     return tables, indexes, constraints
 
 
+def _assert_schema_matches_head(migrated_url: str, direct_url: str) -> None:
+    """表/约束与 init SQL 一致，索引只放宽预期的两个新增与一个删除。"""
+    tables, indexes, constraints = _schema_snapshot(migrated_url)
+    base_tables, base_indexes, base_constraints = _schema_snapshot(direct_url)
+    assert tables == base_tables
+    assert constraints == base_constraints
+    assert indexes == (base_indexes - _INDEXES_REMOVED) | _INDEXES_ADDED
+
+
 def _assert_baseline_seed(url: str) -> None:
     engine = sa.create_engine(url, poolclass=sa.pool.NullPool)
     with engine.connect() as conn:
@@ -134,9 +147,9 @@ def test_upgrade_head_matches_init_sql(pg_admin_url):
     with engine.connect() as conn:
         revision = conn.exec_driver_sql("SELECT version_num FROM alembic_version").scalar_one()
     engine.dispose()
-    assert revision == _BASELINE_REVISION
+    assert revision == _HEAD_REVISION
     _assert_baseline_seed(migrated_url)
-    assert _schema_snapshot(migrated_url) == _schema_snapshot(direct_url)
+    _assert_schema_matches_head(migrated_url, direct_url)
 
 
 def test_downgrade_base_then_upgrade_head(pg_admin_url):
@@ -155,7 +168,7 @@ def test_downgrade_base_then_upgrade_head(pg_admin_url):
 
     command.upgrade(cfg, "head")
     _assert_baseline_seed(url)
-    assert _schema_snapshot(url) == _schema_snapshot(direct_url)
+    _assert_schema_matches_head(url, direct_url)
 
 
 def test_legacy_database_stamp_then_upgrade(pg_admin_url):
@@ -173,4 +186,4 @@ def test_legacy_database_stamp_then_upgrade(pg_admin_url):
     command.upgrade(cfg, "head")
 
     _assert_baseline_seed(url)
-    assert _schema_snapshot(url) == _schema_snapshot(direct_url)
+    _assert_schema_matches_head(url, direct_url)
