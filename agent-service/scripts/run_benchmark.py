@@ -28,6 +28,7 @@ if str(_SERVICE_DIR) not in sys.path:
 from scripts.benchmark_utils import (  # noqa: E402
     build_cache_status,
     build_locust_command,
+    build_uvicorn_command,
     compute_cache_window_metrics,
     parse_metrics,
     summarize_locust_stats,
@@ -185,7 +186,8 @@ def _no_proxy_env(extra_proxy: bool) -> dict[str, str]:
     # Locust 会以系统默认编码读取含中文的 pyproject.toml，需强制 UTF-8
     env["PYTHONUTF8"] = "1"
     env["PYTHONIOENCODING"] = "utf-8"
-    if extra_proxy:
+    # 本机 Windows 需经 7890 代理拉取 Locust；Linux CI 直连 pypi.org
+    if extra_proxy and sys.platform == "win32":
         env.setdefault("HTTPS_PROXY", "http://127.0.0.1:7890")
         env.setdefault("HTTP_PROXY", "http://127.0.0.1:7890")
     return env
@@ -195,7 +197,7 @@ def build_benchmark_command(args: argparse.Namespace) -> str:
     """输出与本次采集等价的完整复现命令（不含密钥）。"""
     executable = f'"{sys.executable}"' if " " in sys.executable else sys.executable
     parts = [
-        executable, "scripts\\run_benchmark.py",
+        executable, str(Path("scripts") / "run_benchmark.py"),
         "--tag", args.tag,
         "--users", str(args.users),
         "--spawn-rate", str(args.spawn_rate),
@@ -410,11 +412,12 @@ def main(argv: list[str] | None = None) -> int:
             uvicorn_env["REDIS_URL"] = f"redis://127.0.0.1:{args.redis_port}/0"
         uvicorn_log = (result_dir / "uvicorn.log").open("w", encoding="utf-8")
         uvicorn_process = subprocess.Popen(
-            [
-                sys.executable, "-m", "uvicorn", "app.main:app",
-                "--host", "127.0.0.1", "--port", str(args.app_port),
-                "--loop", "asyncio:SelectorEventLoop", "--no-access-log",
-            ],
+            build_uvicorn_command(
+                python_executable=sys.executable,
+                host="127.0.0.1",
+                port=args.app_port,
+                sys_platform=sys.platform,
+            ),
             cwd=_SERVICE_DIR,
             env=uvicorn_env,
             stdout=uvicorn_log,
