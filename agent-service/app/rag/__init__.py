@@ -31,6 +31,11 @@ def _ensure_rag() -> None:
     _retriever = ParentChunkRetriever(_vector_store)
 
 
+def get_retriever() -> ParentChunkRetriever:
+    _ensure_rag()
+    return _retriever
+
+
 def __getattr__(name: str):
     if name in {"embeddings", "vector_store", "rag_pipeline", "retriever"}:
         _ensure_rag()

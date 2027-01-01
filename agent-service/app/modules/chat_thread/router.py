@@ -36,7 +36,7 @@ async def list_by_user(
 ):
     """查询会话列表"""
 
-    return await service.list_by_user(user_id)
+    return await service.list_by_user_cached(user_id)
 
 
 @router.delete("/{thread_id}", status_code=204)

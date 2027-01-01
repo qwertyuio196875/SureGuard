@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from pydantic import Field, computed_field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,14 +35,15 @@ class DatabaseSettings(EnvSettings):
     pool_timeout: int = Field(alias="DB_POOL_TIMEOUT", default=30)
     pool_recycle: int = Field(alias="DB_POOL_RECYCLE", default=1800)
 
-    def build_url(self, scheme: str):
-        # 自动拼接URL路径
+    def build_url(self, scheme: str) -> str:
+        # 凭据含 @ : / # % 等字符时需先转义，否则 URL 解析/VALIDATION 会失败
         return PostgresDsn.build(
             scheme=scheme,
             host=self.host,
             port=self.port,
-            username=self.user,
-            password=self.password
+            username=quote_plus(self.user),
+            password=quote_plus(self.password),
+            path=self.name,
         ).encoded_string()
 
     @computed_field
@@ -78,9 +80,23 @@ class RAGSettings(EnvSettings):
     def milvus_url(self) -> str:
         return f"http://{self.milvus_host}:{self.milvus_port}"
 
+class RedisSettings(EnvSettings):
+    """Redis 缓存相关设置（未配置或不可用时走数据库回源）"""
+    enabled: bool = Field(alias="REDIS_ENABLED", default=True)
+    url: str = Field(alias="REDIS_URL", default="redis://localhost:6379/0")
+    password: str | None = Field(alias="REDIS_PASSWORD", default=None)
+    connect_timeout: float = Field(alias="REDIS_CONNECT_TIMEOUT", default=0.5)
+    timeout: float = Field(alias="REDIS_TIMEOUT", default=0.5)
+    ttl_product: int = Field(alias="REDIS_TTL_PRODUCT", default=300)
+    ttl_thread: int = Field(alias="REDIS_TTL_THREAD", default=60)
+    ttl_empty: int = Field(alias="REDIS_TTL_EMPTY", default=30)
+    ttl_jitter: float = Field(alias="REDIS_TTL_JITTER", default=0.2)
+
+
 class Settings(BaseSettings):
     app: AppSettings = Field(default_factory=AppSettings)
     db: DatabaseSettings = Field(default_factory=DatabaseSettings)
+    redis: RedisSettings = Field(default_factory=RedisSettings)
     llm: LLMSettings = Field(default_factory=LLMSettings)
     logging: LoggingSettings = Field(default_factory=LoggingSettings)
     rag: RAGSettings = Field(default_factory=RAGSettings)

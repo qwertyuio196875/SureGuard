@@ -1,0 +1,11 @@
+{
+  "cache_enabled": false,
+  "cache_hits_delta": 0.0,
+  "cache_misses_delta": 0.0,
+  "cache_hit_rate": null,
+  "cache_invalidations_delta": 0.0,
+  "cache_fallback_errors_delta": 0.0,
+  "db_xact_commit_before": 6,
+  "db_xact_commit_after": 1283,
+  "db_xact_delta": 1277
+}

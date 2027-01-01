@@ -9,6 +9,7 @@
 """
 import re
 
+import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import text
@@ -18,7 +19,10 @@ from app.agents.orchestrator import init_insurance_agent
 from app.agents.schemas import RouteResult
 from app.infra.database import engine
 from tests.conftest import TEST_USER_ID
-from tests.test_claims_query import _ask, _seed_user
+from tests.factories import create_user
+from tests.test_claims_query import _ask
+
+pytestmark = pytest.mark.integration
 
 HANDOFF_THREAD_ID = "pytest-handoff-thread"
 _REQUEST = "我在小程序提交的理赔材料连续被打回两次，实在弄不明白，帮我转人工处理吧！"
@@ -34,12 +38,12 @@ async def _handoff_graph(monkeypatch):
     return await init_insurance_agent(InMemorySaver())
 
 
-async def test_handoff_creates_ticket_row_and_returns_number(db_session, monkeypatch):
+async def test_handoff_creates_ticket_row_and_returns_number(db_session, session_factory, monkeypatch):
     """命中转人工：工单落库（用户/会话/摘要/状态/时间齐全），回复含与库中一致的受理编号，轨迹记录建单动作。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
 
     graph = await _handoff_graph(monkeypatch)
-    result = await _ask(graph, HANDOFF_THREAD_ID, _REQUEST, db_session)
+    result = await _ask(graph, HANDOFF_THREAD_ID, _REQUEST, session_factory)
 
     reply = result["messages"][-1].text
     match = re.search(r"HT-\d{8}-[0-9A-F]{8}", reply)
@@ -67,7 +71,7 @@ async def test_handoff_creates_ticket_row_and_returns_number(db_session, monkeyp
 
     assert result["trace_actions"] == [f"创建人工工单（{ticket_no}）"]
 
-    # 同事务证明：节点若绕开注入 session 自开全局连接写入，
+    # 同事务证明：节点若绕开注入的会话工厂自开全局连接写入，
     # 另一条连接就能看到行——这里必须看不到
     async with engine.connect() as probe:
         count = (await probe.execute(
@@ -79,7 +83,7 @@ async def test_handoff_creates_ticket_row_and_returns_number(db_session, monkeyp
 
 async def test_handoff_without_login_context_creates_no_ticket(db_session, monkeypatch):
     """登录上下文缺失：引导重新登录，不建单、不写建单动作。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
 
     graph = await _handoff_graph(monkeypatch)
     result = await graph.ainvoke(

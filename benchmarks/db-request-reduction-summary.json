@@ -1,0 +1,42 @@
+{
+  "collected_at_utc": "2027-01-01T02:46:18+00:00",
+  "image": "postgres:16 (shared_preload_libraries=pg_stat_statements)",
+  "scenario": {
+    "users": 30,
+    "spawn_rate": 10,
+    "run_time": "45s",
+    "measurement": "Locust 计时窗口开始前 SELECT pg_stat_statements_reset()，结束后读取 pg_stat_statements 的 sum(calls) 与 sum(calls) FILTER (WHERE query ILIKE 'SELECT%')"
+  },
+  "cache_on": {
+    "tag": "cache_on_dbreq",
+    "requests": 5656,
+    "failures": 0,
+    "rps": 125.30,
+    "p50_ms": 5.0,
+    "p95_ms": 11.0,
+    "p99_ms": 15.0,
+    "cache_hit_rate": 0.862140450894014,
+    "db_sql_calls_delta": 13404,
+    "db_sql_select_calls_delta": 2332,
+    "db_xact_delta": 1243
+  },
+  "cache_off": {
+    "tag": "cache_off_dbreq",
+    "requests": 5602,
+    "failures": 0,
+    "rps": 124.51,
+    "p50_ms": 7.0,
+    "p95_ms": 12.0,
+    "p99_ms": 43.0,
+    "cache_hit_rate": null,
+    "db_sql_calls_delta": 29787,
+    "db_sql_select_calls_delta": 5607,
+    "db_xact_delta": 1278
+  },
+  "reduction": {
+    "db_sql_select_calls_absolute": 3275,
+    "db_sql_select_calls_percent": 58.41,
+    "db_sql_calls_absolute": 16383,
+    "db_sql_calls_percent": 55.00
+  }
+}

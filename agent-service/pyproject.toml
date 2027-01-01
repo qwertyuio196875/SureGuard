@@ -4,6 +4,7 @@ version = "0.1.0"
 requires-python = ">=3.14"
 dependencies = [
     "aiostream>=0.7.1",
+    "alembic>=1.20.1",
     "asyncpg>=0.31.0",
     "beautifulsoup4>=4.15.0",
     "dashscope>=1.26.4",
@@ -19,6 +20,7 @@ dependencies = [
     "langgraph-checkpoint-postgres>=3.1.0",
     "mineru-open-sdk>=0.2.5",
     "openai>=2.48.0",
+    "prometheus-client>=0.27.0",
     "psycopg[binary,pool]>=3.3.4",
     "pwdlib[argon2]>=0.3.0",
     "pydantic>=2.13.4",
@@ -26,10 +28,14 @@ dependencies = [
     "pyjwt>=2.13.0",
     "pymilvus>=3.0.0",
     "pypdf>=6.14.2",
+    "redis>=8.2.1",
     "sqlalchemy>=2.0.51",
     "structlog>=26.1.0",
     "uvicorn>=0.51.0",
 ]
+
+[[tool.uv.index]]
+url = "https://pypi.org/simple/"
 
 
 [[tool.uv.index]]
@@ -38,9 +44,13 @@ default = true
 
 [dependency-groups]
 dev = [
+    "allure-pytest>=2.17.0",
     "httpx>=0.28.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
+    "pyyaml>=6.0",
+    "testcontainers>=4.0",
 ]
 
 [tool.pytest.ini_options]
@@ -51,3 +61,22 @@ asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "session"
 asyncio_default_test_loop_scope = "session"
 testpaths = ["tests"]
+markers = [
+    "unit: 不依赖外部服务的纯逻辑测试",
+    "integration: 依赖 PostgreSQL/Redis 等真实服务的集成测试",
+    "perf: 耗时或压测相关用例，默认排除",
+]
+# 未标记用例默认归入功能测试照常运行，只排除 perf
+addopts = "-m 'not perf'"
+
+[tool.coverage.run]
+source = ["app"]
+branch = false
+
+[tool.coverage.report]
+# 阈值来源：2027-01-01 在 7328da3 实测 pytest -m "not perf" --cov=app，
+# 718/960 语句覆盖 = 74.79%（报告显示 75%）。向下取整 74 再留 1 个百分点余量设 73：
+# 容忍正常测试抖动误伤，同时阻止明显覆盖率回退。
+# 重测命令：pytest -m "not perf" -q tests --cov=app --cov-report=term-missing
+fail_under = 73
+show_missing = true

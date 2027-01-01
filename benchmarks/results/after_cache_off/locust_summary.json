@@ -1,0 +1,81 @@
+{
+  "requests": 5661,
+  "failures": 0,
+  "error_rate": 0.0,
+  "rps": 125.84058636482224,
+  "p50_ms": 6.0,
+  "p95_ms": 12.0,
+  "p99_ms": 19.0,
+  "endpoints": [
+    {
+      "name": "DELETE /api/v1/chat-threads/{id}",
+      "method": "DELETE",
+      "requests": 303,
+      "failures": 0,
+      "rps": 6.735505682483861,
+      "p50_ms": 9.0,
+      "p95_ms": 13.0,
+      "p99_ms": 18.0
+    },
+    {
+      "name": "GET /api/v1/chat-threads",
+      "method": "GET",
+      "requests": 2363,
+      "failures": 0,
+      "rps": 52.528052566697575,
+      "p50_ms": 5.0,
+      "p95_ms": 11.0,
+      "p99_ms": 17.0
+    },
+    {
+      "name": "GET /api/v1/products",
+      "method": "GET",
+      "requests": 850,
+      "failures": 0,
+      "rps": 18.894982937661,
+      "p50_ms": 6.0,
+      "p95_ms": 11.0,
+      "p99_ms": 15.0
+    },
+    {
+      "name": "GET /api/v1/products/candidates",
+      "method": "GET",
+      "requests": 937,
+      "failures": 0,
+      "rps": 20.828940014809827,
+      "p50_ms": 7.0,
+      "p95_ms": 12.0,
+      "p99_ms": 20.0
+    },
+    {
+      "name": "GET /api/v1/products?category=...",
+      "method": "GET",
+      "requests": 602,
+      "failures": 0,
+      "rps": 13.38209379820226,
+      "p50_ms": 5.0,
+      "p95_ms": 11.0,
+      "p99_ms": 18.0
+    },
+    {
+      "name": "PATCH /api/v1/chat-threads/{id}",
+      "method": "PATCH",
+      "requests": 303,
+      "failures": 0,
+      "rps": 6.735505682483861,
+      "p50_ms": 8.0,
+      "p95_ms": 13.0,
+      "p99_ms": 17.0
+    },
+    {
+      "name": "POST /api/v1/chat-threads",
+      "method": "POST",
+      "requests": 303,
+      "failures": 0,
+      "rps": 6.735505682483861,
+      "p50_ms": 9.0,
+      "p95_ms": 15.0,
+      "p99_ms": 65.0
+    }
+  ]
+}

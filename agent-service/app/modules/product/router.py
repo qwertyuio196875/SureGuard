@@ -1,8 +1,7 @@
 from fastapi import APIRouter, Depends, Query
 from sqlalchemy.ext.asyncio import AsyncSession
 from decimal import Decimal
-from app.common.schemas import PageResult
-from app.infra.database import get_session, AsyncSessionFactory
+from app.infra.database import get_session
 from app.modules.product.schemas import ProductResponse
 from app.modules.product.service import ProductService
 
@@ -14,13 +13,13 @@ def get_product_service(session: AsyncSession = Depends(get_session)):
 # 2.需要什么，就让FastAPI注入什么，把这个依赖的东西作为参数
 # 3.在参数列表中，指定这个依赖的内容的来源，Depends(来源函数名)
 
+
 @router.get("", response_model=list[ProductResponse])
 async def list_product(
     category: str | None = None,
     service:ProductService = Depends(get_product_service)
 ):
-    # 调用Service，返回product列表
-    return await service.list_product(category)
+    return await service.list_product_cached(category)
 
 
 @router.get("/candidates", response_model=list[ProductResponse])

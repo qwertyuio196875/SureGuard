@@ -1,0 +1,80 @@
+name: CI
+
+# PR 必需的功能质量流程：不含 perf，执行覆盖率门禁并上传报告产物。
+# 性能任务已拆分至 .github/workflows/perf.yml，不阻塞 PR。
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  functional-quality:
+    name: pytest (functional + coverage + Allure)
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: agent-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.14
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      # 测试开箱自举：conftest 用 Testcontainers 拉起 postgres:16 与 redis:7-alpine，
+      # PG 执行 alembic upgrade head 建表与灌种子数据（TEST_DATABASE_URL / TEST_REDIS_URL 指向已有实例时同理）。
+      # GitHub ubuntu-latest 自带 Docker，无需手动预置数据库或 Redis。
+      # 模型调用全部由 FakeStreamAgent / monkeypatch 顶掉，不需要任何 API Key 或 Secret。
+      - name: Run functional tests with coverage and Allure
+        # 覆盖率门禁由 pyproject.toml [tool.coverage.report] fail_under 单一来源控制
+        run: uv run pytest -m "not perf" tests --cov=app --cov-report=xml --cov-report=term --alluredir=allure-results
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: |
+            agent-service/coverage.xml
+            agent-service/.coverage
+          if-no-files-found: warn
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results
+          path: agent-service/allure-results/
+          if-no-files-found: warn
+
+      - name: Generate Allure report
+        if: always()
+        run: |
+          if ! command -v allure >/dev/null 2>&1; then
+            curl -fsSL --noproxy '*' -o /tmp/allure-2.46.2.tgz \
+              https://github.com/allure-framework/allure2/releases/download/2.46.2/allure-2.46.2.tgz
+            sudo tar -xzf /tmp/allure-2.46.2.tgz -C /opt
+            sudo ln -sfn /opt/allure-2.46.2/bin/allure /usr/local/bin/allure
+          fi
+          if [ -d allure-results ]; then
+            allure generate allure-results --clean -o allure-report
+          fi
+
+      - name: Upload Allure HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: agent-service/allure-report/
+          if-no-files-found: warn

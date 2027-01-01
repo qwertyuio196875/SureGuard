@@ -50,11 +50,11 @@ async def retrieve_insurance_clause(
         product_id: 保险产品ID。
     """
 
-    # 1.导入Retriever
-    from app.rag import retriever
+    # 1.获取已初始化的Retriever实例
+    from app.rag import get_retriever
 
     # 2.检索
-    chunks: list[ParentChunk] = await retriever.retrieve(query, k, product_id)
+    chunks: list[ParentChunk] = await get_retriever().retrieve(query, k, product_id)
 
     # 3.把查询到的ParentChunk变成字符串
     results = [

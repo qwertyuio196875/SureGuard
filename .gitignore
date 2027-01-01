@@ -7,3 +7,9 @@ node_modules/
 .archify/
 .openchamber/
 .openidea/
+.coverage
+coverage.xml
+coverage.json
+htmlcov/
+allure-results/
+allure-report/
