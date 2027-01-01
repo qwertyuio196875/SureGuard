@@ -14,13 +14,12 @@ import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 from urllib.parse import unquote, urlsplit  # noqa: E402
 
-# 数据库连接必须在导入任何 app 模块之前确定：engine 在 app.infra.database 导入时就创建，
-# 而 pydantic-settings 中进程环境变量优先于 .env。测试不再依赖本机预装的 PostgreSQL：
-#   1) 显式设置了 TEST_DATABASE_URL 时直接用它（本地已起好的库 / CI service container）；
-#   2) 否则用 Testcontainers 拉起 postgres:16（不再挂 init SQL 卷）；
-# 两者都通过 Alembic upgrade head 初始化 schema 与种子；未 stamp 的已有旧库先 stamp 0001_baseline。
+# 顶层只做无网络的环境准备：engine 在 app.infra.database 导入时创建，
+# 但真正的 PG/Redis 容器与 Alembic 迁移推迟到首个需要数据库的 fixture，
+# 这样 pytest -m unit 完全不碰 Docker。DB_* 随后在 _db_runtime 中按真实测试库重新绑定。
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ALEMBIC_INI = _REPO_ROOT / "agent-service" / "alembic.ini"
+logger = logging.getLogger(__name__)
 
 
 def _apply_db_env_from_url(url: str) -> None:
@@ -50,7 +49,7 @@ def _start_postgres_container() -> str | None:
         )
         container.start()
     except Exception as exc:  # Docker 未启动 / 拉镜像失败等，回退到本地库
-        print(f"[conftest] Testcontainers 启动失败，回退到 TEST_DATABASE_URL 或 localhost：{exc}")
+        logger.warning("[conftest] Testcontainers 启动失败，回退到 TEST_DATABASE_URL 或 localhost：%s", exc)
         return None
     atexit.register(container.stop)
     return container.get_connection_url()
@@ -91,7 +90,7 @@ def _start_redis_container() -> str | None:
         container = RedisContainer("redis:7-alpine")
         container.start()
     except Exception as exc:  # Docker 未启动 / 拉镜像失败等
-        print(f"[conftest] Redis Testcontainers 启动失败：{exc}")
+        logger.warning("[conftest] Redis Testcontainers 启动失败：%s", exc)
         return None
 
     def _stop_container():
@@ -105,14 +104,11 @@ def _start_redis_container() -> str | None:
     return f"redis://{host}:{port}/0"
 
 
-_test_database_url = os.environ.get("TEST_DATABASE_URL") or _start_postgres_container()
-if _test_database_url:
-    _apply_db_env_from_url(_test_database_url)
-    _upgrade_database()
+_TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
+if _TEST_DATABASE_URL:
+    _apply_db_env_from_url(_TEST_DATABASE_URL)
 else:
     os.environ["DB_HOST"] = "localhost"
-
-REDIS_TEST_URL = _start_redis_container()
 
 import asyncio  # noqa: E402
 import json  # noqa: E402
@@ -125,7 +121,7 @@ from types import SimpleNamespace  # noqa: E402
 import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
-from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker  # noqa: E402
+from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker, create_async_engine  # noqa: E402
 
 # app/rag/__init__.py 在导入时就建 Milvus 连接，而 app.main 的导入链
 # （agents.tools -> app.rag.models）会触发它——真实服务部署环境有 Milvus，
@@ -138,7 +134,7 @@ _rag_stub.get_retriever = lambda: None  # tools.py 现从包级导入 get_retrie
 _rag_stub.close_rag = lambda: None  # 仅 lifespan 关闭时引用，接缝不跑 lifespan
 sys.modules["app.rag"] = _rag_stub
 
-from app.infra.database import engine, get_session, get_session_factory  # noqa: E402
+from app.infra.database import AsyncSessionFactory, engine, get_session, get_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.chat_thread.models import ChatThread  # noqa: E402
 from tests.factories import (  # noqa: E402
@@ -153,11 +149,48 @@ from tests.factories import (  # noqa: E402
 TEST_USER_ID = 900_000_001
 
 
+def _rebind_engine() -> None:
+    """把全局 AsyncEngine 在原地指向惰性启动的测试库，兼容所有已按值 import engine 的模块。"""
+    from app.core.config import settings
+
+    new_engine = create_async_engine(
+        settings.db.url,
+        echo=settings.db.echo,
+        pool_size=settings.db.pool_size,
+        max_overflow=settings.db.max_overflow,
+        pool_timeout=settings.db.pool_timeout,
+        pool_recycle=settings.db.pool_recycle,
+        pool_pre_ping=True,
+    )
+    old_sync_engine = engine.sync_engine
+    engine.sync_engine = new_engine.sync_engine
+    AsyncSessionFactory.configure(bind=engine)
+    old_sync_engine.dispose()
+
+
+@pytest.fixture(scope="session")
+def _db_runtime() -> None:
+    """首个数据库测试触发：拉起 PG 容器（或使用 TEST_DATABASE_URL）、迁移并绑定全局 engine。"""
+    url = _TEST_DATABASE_URL or _start_postgres_container()
+    if url:
+        _apply_db_env_from_url(url)
+    else:
+        os.environ["DB_HOST"] = "localhost"
+    # settings 在模块导入时已用占位 DB_* 构建，容器 URL 确定后需原地刷新，
+    # 否则 _rebind_engine 与运行时读取 settings.db.url 的组件仍指向占位库
+    from app.core.config import settings
+
+    settings.db.__init__()
+    _upgrade_database()
+    _rebind_engine()
+
+
 @pytest.fixture(scope="session")
 def redis_url() -> str:
-    """统一 Redis 测试实例地址，供依赖 Redis 的测试复用。"""
-    assert REDIS_TEST_URL, "Redis 不可用：请设置 TEST_REDIS_URL 或启动 Docker"
-    return REDIS_TEST_URL
+    """惰性启动统一 Redis 测试实例，供依赖 Redis 的测试复用。"""
+    url = _start_redis_container()
+    assert url, "Redis 不可用：请设置 TEST_REDIS_URL 或启动 Docker"
+    return url
 
 
 @pytest_asyncio.fixture
@@ -240,7 +273,7 @@ class _FakeRunStream:
 
 
 @pytest_asyncio.fixture
-async def db_session() -> AsyncIterator[AsyncSession]:
+async def db_session(_db_runtime: None) -> AsyncIterator[AsyncSession]:
     """整条测试包在一个未提交的外层事务里，结束时无条件回滚。
 
     session 绑定到已 begin 的 connection：被测代码即使调用
