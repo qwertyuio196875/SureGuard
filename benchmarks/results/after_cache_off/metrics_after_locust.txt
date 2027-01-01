@@ -1,0 +1,36 @@
+# HELP db_pool_checked_out_connections 当前从数据库连接池检出的连接数
+# TYPE db_pool_checked_out_connections gauge
+db_pool_checked_out_connections 0.0
+# HELP db_pool_size 数据库连接池大小
+# TYPE db_pool_size gauge
+db_pool_size 10.0
+# HELP db_pool_overflow 数据库连接池当前溢出连接数
+# TYPE db_pool_overflow gauge
+db_pool_overflow 0.0
+# HELP active_sse_streams 当前活跃的 SSE 对话流数量
+# TYPE active_sse_streams gauge
+active_sse_streams 0.0
+# HELP cache_hits_total 缓存命中次数
+# TYPE cache_hits_total counter
+cache_hits_total 0.0
+# HELP cache_hits_created 缓存命中次数
+# TYPE cache_hits_created gauge
+cache_hits_created 1.7987668204055877e+09
+# HELP cache_misses_total 缓存未命中次数
+# TYPE cache_misses_total counter
+cache_misses_total 0.0
+# HELP cache_misses_created 缓存未命中次数
+# TYPE cache_misses_created gauge
+cache_misses_created 1.7987668204055955e+09
+# HELP cache_invalidations_total 缓存失效删除成功次数
+# TYPE cache_invalidations_total counter
+cache_invalidations_total 0.0
+# HELP cache_invalidations_created 缓存失效删除成功次数
+# TYPE cache_invalidations_created gauge
+cache_invalidations_created 1.798766820405601e+09
+# HELP cache_fallback_errors_total 缓存读写删异常回源数据库次数
+# TYPE cache_fallback_errors_total counter
+cache_fallback_errors_total 0.0
+# HELP cache_fallback_errors_created 缓存读写删异常回源数据库次数
+# TYPE cache_fallback_errors_created gauge
+cache_fallback_errors_created 1.7987668204056058e+09
