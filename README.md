@@ -66,7 +66,7 @@
 | **后端核心** | Python 3.14+、FastAPI、LangGraph、LangChain、SQLAlchemy 2（asyncpg）、Pydantic v2、structlog |
 | **数据与检索** | PostgreSQL 16（业务数据 / 父知识块 / Checkpointer）、Milvus 3.0（Dense + BM25）、etcd、MinIO、Attu |
 | **模型与解析** | DeepSeek `deepseek-v4-flash`（对话 / 意图识别）、DashScope、Ollama `qwen3-embedding:0.6b`（Embedding）、MinerU（PDF 解析） |
-| **质量保障** | pytest、pytest-asyncio、httpx、pytest-cov、Allure；unit / integration / perf 分层，覆盖率门禁 73%（当前 74.79%） |
+| **质量保障** | pytest、pytest-asyncio、httpx、pytest-cov、Allure；unit / integration / perf 分层，覆盖率门禁 73%（当前 74.82%） |
 | **缓存与迁移** | Redis 7（热点读 Cache-Aside）、Alembic（baseline + 索引版本化管理） |
 | **前端与部署** | Vite 6 + React 18 + TypeScript 5.6 + Ant Design 5；Docker Compose；前端镜像内 Nginx（`proxy_buffering off` 支持 SSE） |
 
@@ -219,7 +219,7 @@ pytest -q -m unit tests          # 纯逻辑单测（当前 35 项，无需 Dock
 pytest -q -m integration tests   # 接口、事务、缓存、迁移等集成测试（当前 58 项，惰性启动容器）
 pytest -q -m perf tests          # 性能用例（test_sse_concurrency_perf.py，需 Docker，耗时数秒）
 
-# 覆盖率与 Allure 报告（门禁 [tool.coverage.report] fail_under = 73，当前 74.79%）
+# 覆盖率与 Allure 报告（门禁 [tool.coverage.report] fail_under = 73，当前 74.82%）
 pytest -m "not perf" -q tests --cov=app --cov-report=xml --cov-report=term --alluredir=allure-results
 ```
 
