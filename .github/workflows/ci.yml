@@ -1,13 +1,18 @@
 name: CI
 
+# PR 必需的功能质量流程：不含 perf，执行覆盖率门禁并上传报告产物。
+# 性能任务已拆分至 .github/workflows/perf.yml，不阻塞 PR。
 on:
   push:
     branches: [ master, main ]
   pull_request:
 
+permissions:
+  contents: read
+
 jobs:
-  test:
-    name: pytest (Testcontainers PostgreSQL 16 + Redis 7)
+  functional-quality:
+    name: pytest (functional + coverage + Allure)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -28,7 +33,26 @@ jobs:
 
       # 测试开箱自举：conftest 用 Testcontainers 拉起 postgres:16 与 redis:7-alpine，
       # PG 执行 alembic upgrade head 建表与灌种子数据（TEST_DATABASE_URL / TEST_REDIS_URL 指向已有实例时同理）。
+      # GitHub ubuntu-latest 自带 Docker，无需手动预置数据库或 Redis。
       # 模型调用全部由 FakeStreamAgent / monkeypatch 顶掉，不需要任何 API Key 或 Secret。
-      # GitHub 托管 runner 自带 Docker，可直接运行；本地无 Docker 时设 TEST_DATABASE_URL 指向已有库。
-      - name: Run tests
-        run: uv run pytest -q tests
+      - name: Run functional tests with coverage and Allure
+        # 覆盖率门禁由 pyproject.toml [tool.coverage.report] fail_under 单一来源控制
+        run: uv run pytest -m "not perf" tests --cov=app --cov-report=xml --cov-report=term --alluredir=allure-results
+
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: coverage-xml
+          path: |
+            agent-service/coverage.xml
+            agent-service/.coverage
+          if-no-files-found: warn
+
+      - name: Upload Allure results
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-results
+          path: agent-service/allure-results/
+          if-no-files-found: warn
