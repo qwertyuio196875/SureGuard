@@ -205,7 +205,7 @@ uv run python scripts/ingest_rag.py
 
 ### 4. 运行自动化测试
 
-测试通过确定性接缝模拟大模型响应，不产生外部 API 费用。默认由 `tests/conftest.py` 启动 Testcontainers PG16 + Redis7 并执行 `alembic upgrade head`；设置 `TEST_DATABASE_URL` / `TEST_REDIS_URL` 可改用外部数据库与 Redis（外接旧库无 `alembic_version` 时会自动 `stamp 0001_baseline`）：
+测试通过确定性接缝模拟大模型响应，不产生外部 API 费用。集成测试首次请求数据库/Redis 时由 `tests/conftest.py` 惰性启动 Testcontainers PG16 + Redis7 并执行 `alembic upgrade head`（`pytest -m unit` 不启动任何容器）；设置 `TEST_DATABASE_URL` / `TEST_REDIS_URL` 可改用外部数据库与 Redis（外接旧库无 `alembic_version` 时会自动 `stamp 0001_baseline`）：
 
 ```bash
 cd agent-service
@@ -215,8 +215,8 @@ uv sync --dev
 pytest -q tests
 
 # 按分层标记运行
-pytest -q -m unit tests          # 纯逻辑单测（当前 28 项）
-pytest -q -m integration tests   # 接口、事务、缓存、迁移等集成测试（当前 53 项）
+pytest -q -m unit tests          # 纯逻辑单测（当前 35 项，无需 Docker）
+pytest -q -m integration tests   # 接口、事务、缓存、迁移等集成测试（当前 58 项，惰性启动容器）
 pytest -q -m perf tests          # 性能用例（test_sse_concurrency_perf.py，需 Docker，耗时数秒）
 
 # 覆盖率与 Allure 报告（门禁 [tool.coverage.report] fail_under = 73，当前 74.79%）
@@ -224,8 +224,8 @@ pytest -m "not perf" -q tests --cov=app --cov-report=xml --cov-report=term --all
 ```
 
 - `--cov=app` 只统计 `app` 包（不含 `scripts/`）；低于 73% 时 pytest 以退出码 1 失败。
-- Allure 报告需自行安装 Allure CLI 与 JDK（如 JDK 21），再执行 `allure generate allure-results -o allure-report --clean` 或 `allure serve allure-results`。`coverage.xml`、`.coverage`、`allure-results/`、`allure-report/` 均已在 `.gitignore` 中。
-- **已知局限**：`pytest -m unit` 仍会触发 `conftest.py` 的模块级容器 fixture，因此当前依赖 Docker；纯离线冒烟请使用 `pytest -q tests/test_benchmark_utils.py tests/test_compare_perf.py` 等不依赖容器的单测文件。
+- 本地生成 Allure 报告需自行安装 Allure CLI 与 JDK（如 JDK 21），再执行 `allure generate allure-results -o allure-report --clean` 或 `allure serve allure-results`。CI 的 `.github/workflows/ci.yml` 会自动执行同一条 `allure generate allure-results --clean -o allure-report` 命令，并上传 `allure-report`（HTML 报告，下载解压后用任意静态服务器或 Allure 打开）与 `allure-results`（原始 JSON 数据）两个 artifact。`coverage.xml`、`.coverage`、`allure-results/`、`allure-report/` 均已在 `.gitignore` 中。
+- **unit 层不依赖 Docker**：`pytest -m unit -q` 在 `DOCKER_HOST=tcp://127.0.0.1:9`（Docker 不可达）下同样 35 项全通过，证明容器仅在集成测试请求 DB/Redis fixture 时惰性启动。
 - 测试数据由 `tests/factories.py` 的 5 个工厂（`create_user`、`create_product`、`create_chat_thread`、`create_claim`、`create_handoff_ticket`）与 `factories` fixture 构造，与「[会话工厂](GLOSSARY.md#会话工厂-session-factory)」是不同概念。
 
 ### 5. 启动前端
@@ -279,6 +279,8 @@ npm run dev
 | 缓存失效删除增量 / 回源错误增量 | 0 / 0 | 957 / 0 | 无回源异常 |
 | PostgreSQL `xact_commit` 增量（Locust 窗口） | 1277（6→1283） | 1320（6→1326） | +43（+3.37%，未下降） |
 
+**直接 DB 请求量补充实测**（`postgres:16` + `pg_stat_statements`，30 用户 / spawn-rate 10 / run-time 45s，Locust 窗口前后 `pg_stat_statements_reset()` 后取 `sum(calls)`）：关缓存→开缓存，业务 SELECT 调用数 **5607→2332（-3275，减少 58.41%）**，全部 SQL 调用数 **29787→13404（-16383，减少 55.00%）**；两轮 RPS 124.51→125.30、p99 43.0→15.0 ms、0 失败，缓存命中率 86.21%。证据见 `benchmarks/db-request-reduction-summary.json` 与 `benchmarks/comparison-report.md` 第 3 节补充实测。
+
 分端点 p50 / p95 / p99（ms，关→开）：`GET /api/v1/products` 6/11/15 → 3/7/13；`GET /api/v1/products?category=...` 5/11/18 → 3/6/11；`GET /api/v1/chat-threads` 5/11/17 → 4/9/13；`GET /api/v1/products/candidates`（不缓存）7/12/20 → 7/12/19；`POST /api/v1/chat-threads` 9/15/65 → 9/15/20。
 
 **SSE 长流并发对照**（参数完全一致）：
@@ -308,7 +310,7 @@ npm run dev
 - **p50 / p95 / p99**：Locust 客户端观测的响应延迟分位数（毫秒），分别表示 50% / 95% / 99% 请求不超过该值； p99 对共享环境长尾抖动敏感。
 - **error_rate**：0–1 比率（`0.00%` 对应 `0.0`），`1.00%` 对应 `0.01`；性能回归容差中的错误率增量 `+0.01` 即 1 个百分点。
 - **缓存命中率**：报告中 `85.14% = 3259 / (3259 + 569)` 为 Locust 开始前/结束后两次抓取 `/metrics` 之间的 Prometheus 计数器窗口增量（`cache_window_metrics.json`），与进程内 `cache_hits_total` / `cache_misses_total` 计数器口径一致；多 worker 部署需按实例聚合，单实例读数会低估全局命中。
-- **PG `xact_commit`**：`pg_stat_database` 的事务提交数增量，仅为 DB 工作量代理指标，包含 SELECT 自动提交与写事务，不是查询数；本轮 1277→1320 未下降，不能据此证明 Redis 减少了数据库事务数。
+- **PG `xact_commit`**：`pg_stat_database` 的事务提交数增量，仅为 DB 工作量代理指标，包含 SELECT 自动提交与写事务，不是查询数；口径 B 本轮 1277→1320 未下降，不能直接据此判断 Redis 的 DB 减压效果。直接的 SQL 请求减少量已由 `pg_stat_statements` 补测（见上节与 `benchmarks/db-request-reduction-summary.json`）。
 
 ### 4. 复现命令与性能回归
 
@@ -342,7 +344,7 @@ python scripts/compare_perf.py --baseline ../benchmarks/perf-baseline.json \
 2. **进程内计数器**：`/metrics` 的缓存与 SSE 仪表为单进程计数，多 worker/多实例需按实例聚合。
 3. **产品只读**：产品目录无写接口，仅会话列表实测了写后删缓存（957 次失效、0 回源错误）；产品写后失效路径未实测。
 4. **离线假 Agent 与空产品数据**：不跑 `/api/v1/chat`、不依赖真实 LLM/Milvus；SSE 使用固定假流（0.25s×8），Locust 库产品表为空（命中来自空结果缓存），索引 EXPLAIN 另用 10000 products / 200000 claims 合成数据验证。
-5. **窗口指标范围**：`cache_window_metrics.json` 只覆盖 Locust 前后两次 `/metrics` 抓取的增量；`xact_commit` 只是事务代理，不是查询数。
+5. **窗口指标范围**：`cache_window_metrics.json` 只覆盖 Locust 前后两次 `/metrics` 抓取的增量；`xact_commit` 只是事务代理，不是查询数（同窗口的直接 SQL 调用数另见 `benchmarks/db-request-reduction-summary.json`）。
 6. **口径 A 环境非严格一致**：`before` 与 `after` 跨 commit，包含全部改造，不能把 SQL/连接池收益归功于 Redis；缓存自身贡献应看口径 B。
 7. **容差误报边界与远端 CI**：容差较宽，对 3–4ms 极低延迟指标需 >2.33 倍才判失败；`calib_3` 曾出现 `POST /api/v1/chat-threads` p99=64ms 单次毛刺（上限 34.0ms），接受小概率单次误报并可手动重跑确认。远端 Linux GitHub Actions 尚未实跑（未 push）。
 

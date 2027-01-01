@@ -99,6 +99,22 @@ $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY="http://127.0.0.1:7890
 
 **结论**：缓存命中率 85.14%（3259/3828 次缓存读取），被缓存的产品目录与会话列表接口 p50/p95 明显下降（产品全量 6→3ms、11→7ms；分类产品 5→3ms、11→6ms；会话列表 5→4ms、11→9ms）。但数据库事务提交数代理指标并未下降（1277→1320）：`xact_commit` 包含 SELECT 自动提交事务和会话 POST/PATCH/DELETE 写事务，两轮写操作次数不同（303 vs 319 组），且共享环境噪声明显，因此**不能用该指标证明 Redis 减少了 DB 事务数**；缓存的 DB 减压效果应结合命中率与被缓存接口的延迟下降来看，若需精确查询数应使用 `pg_stat_statements` 或 DB  Query 计数器另行采集。会话列表写后删除缓存已有 957 次失效删除与 0 次回源错误佐证（会话写请求触发）。
 
+### 补充实测：数据库 SQL 请求次数直接对比（pg_stat_statements）
+
+2027-01-01 在同一优化后代码上串行复测两轮，镜像 `postgres:16` 加 `-c shared_preload_libraries=pg_stat_statements`，迁移后 `CREATE EXTENSION IF NOT EXISTS pg_stat_statements`，Locust 正式计时窗口开始前 `SELECT pg_stat_statements_reset()`，结束后直接读取 `sum(calls)` 与 `sum(calls) FILTER (WHERE query ILIKE 'SELECT%')`。参数与口径 B 一致（30 用户、spawn-rate=10、run-time=45s），精简证据见 `benchmarks/db-request-reduction-summary.json`。
+
+| 指标 | 关缓存（`cache_off_dbreq`） | 开缓存（`cache_on_dbreq`） | 开缓存减少 |
+| --- | ---: | ---: | ---: |
+| 请求数 / 失败数 | 5602 / 0 | 5656 / 0 | — |
+| 吞吐量 RPS | 124.51 | 125.30 | +0.79 |
+| p50 / p95 / p99 (ms) | 7.0 / 12.0 / 43.0 | 5.0 / 11.0 / 15.0 | -2.0 / -1.0 / -28.0 |
+| 缓存命中率 | 无缓存调用 | 86.21% | — |
+| **业务 SELECT 调用数** | **5607** | **2332** | **-3275（-58.41%）** |
+| 全部 SQL 调用数（含 BEGIN/COMMIT/写语句） | 29787 | 13404 | -16383（-55.00%） |
+| `xact_commit` 增量（代理指标） | 1278 | 1243 | -35（-2.74%） |
+
+以业务 SELECT 调用数为主指标，开缓存相对关缓存直接减少 3275 次（58.41%）；全部 SQL 调用数减少 16383 次（55.00%），两者趋势一致，而 `xact_commit` 受写事务与自动提交事务混合影响只小幅变化，印证前述“不能用 xact_commit 证明 DB 减压”的谨慎结论。
+
 ## 4. SSE 长流并发改造前后对比
 
 来源：`benchmarks/results/before/sse_concurrency.json`、`benchmarks/results/after_cache_off/sse_concurrency.json`、`benchmarks/results/after/sse_concurrency.json` 及各 `summary.md`。参数完全一致：16 并发、池 2+0、池超时 2.0s、chunk 0.25s×8。
@@ -150,7 +166,7 @@ SQL 层面：`ProductRepository.find_candidates` 改为固定 1 条带 `row_numb
 ## 6. 未提升或提升不明显的指标（如实记录）
 
 1. **Locust 整体 RPS / p95 / p99（口径 A）**：125.16→126.34 RPS（+0.94%），p95 11→12ms、p99 14→16ms 反而略升。可能原因：本机 Locust 客户端与共享 Windows/Docker 环境成为瓶颈，短请求已被压至 ~125 RPS 上限；长尾受宿主机其他容器与 GC/调度抖动影响。
-2. **数据库事务提交数代理指标（口径 B）**：1277→1320（+3.37%），开缓存后未观察到下降。可能原因：`pg_stat_database.xact_commit` 同时统计 SELECT 自动提交与会话写事务，且两轮写事务次数不同；窗口内缓存命中的读并未以“事务数”形式减少，需更细粒度计数（如 per-query 统计）才能量化。
+2. **数据库事务提交数代理指标（口径 B）**：1277→1320（+3.37%），开缓存后未观察到下降。可能原因：`pg_stat_database.xact_commit` 同时统计 SELECT 自动提交与会话写事务，且两轮写事务次数不同；窗口内缓存命中的读并未以“事务数”形式减少。直接按 `pg_stat_statements` 计数的新一轮实测（第 3 节补充实测）显示业务 SELECT 减少 58.41%，与该代理指标的“不敏感”结论并不矛盾。
 3. **理赔查询索引的 Sort 与耗时**：常规用户 0.152→0.133ms、Shared Hit 102→103，高选择性对照 0.022→0.023ms、Shared Hit 3→4（反而 +1 块）。可能原因：Bitmap Heap Scan 按物理块顺序输出，不提供 `(submitted_at DESC, id ASC)` 顺序；高选择性用户 `user_id` 统计估算 Plan Rows=100（实际 5 条），优化器高估行数而未切换为免 Sort 的 Index Scan。若要稳定免 Sort，需提高 `user_id` 统计精度（statistics target）后重测。
 4. **候选产品接口缓存收益**：`GET /api/v1/products/candidates` 未接入缓存，关/开缓存 p50/p95/p99 均约 7/12/20→7/12/19ms，变化仅属噪声；其收益来自单 SQL 改写与部分索引，而非 Redis。
 5. **POST / PATCH / DELETE 写接口**：p50/p95 基本不变（如 DELETE 9/13→10/14ms），写路径仍直连数据库并触发缓存失效，未见缓存带来的延迟改善；关缓存轮 POST p99=65ms 属单次长尾抖动。
@@ -161,7 +177,7 @@ SQL 层面：`ProductRepository.find_candidates` 改为固定 1 条带 `row_numb
 2. **进程内计数器在多 worker/多进程下的局限**：`/metrics` 的 `cache_hits_total`、`cache_misses_total`、`active_sse_streams`、`db_pool_checked_out_connections` 等为进程内Prometheus 计数器/仪表；本次基准为单进程 uvicorn 可直接读取，若部署多 worker 或多实例，需按实例聚合（如 Prometheus 多目标抓取后 sum），否则单实例读数会低估全局命中/活跃流。
 3. **产品当前只读，未做产品写后失效实测**：产品目录无写接口，因此仅会话列表验证了写后删除缓存（957 次失效、0 回源错误）；产品缓存的写后失效路径未在本基准实测。
 4. **离线假 Agent 与空产品数据**：压测不调用 `/api/v1/chat`、不依赖真实大模型/Milvus；SSE 时长为固定假流参数（0.25s×8），不含真实模型首 token、推理与 Milvus 检索耗时；Locust 库产品表为空（预置仅 5 条会话），缓存命中来自空结果缓存，与生产万级产品数据量不同（索引 EXPLAIN 另用 10000 products/200000 claims 的合成数据验证）。
-5. **缓存窗口指标只覆盖脚本时间窗**：`cache_window_metrics.json` 只统计 Locust 开始前/后两次 `/metrics` 抓取之间的增量，不含预置会话写入、启动阶段与 SSE 阶段的缓存计数；`xact_commit` 仅作 DB 工作量代理，不是查询数。
+5. **缓存窗口指标只覆盖脚本时间窗**：`cache_window_metrics.json` 只统计 Locust 开始前/后两次 `/metrics` 抓取之间的增量，不含预置会话写入、启动阶段与 SSE 阶段的缓存计数；`xact_commit` 仅作 DB 工作量代理，不是查询数。同窗口的 `pg_stat_statements` 直接 SQL 调用数已补齐（见第 3 节补充实测）。
 6. **`uvicorn.log` 未提交**：两轮运行产生的 `uvicorn.log` 为 1.7MB/2.9MB SQL echo 噪声（无 ERROR/Traceback），按“不提交大体积无用日志”约定清理；关键证据已保存在 `locust_output.txt`、`metrics_*.txt`、`cache_window_metrics.json` 与 `summary.md`。
 7. **口径 A 环境非严格一致**：`before` 基于 commit `a00047a`，`after` 基于 `2ceb79e`，包含 SSE、缓存、SQL 与索引全部改造；缓存自身贡献应看口径 B（`after_cache_off` vs `after`），不可将 SQL/连接池改动归功于 Redis。
 

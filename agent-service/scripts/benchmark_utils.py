@@ -44,15 +44,24 @@ def _parse_cache_counters(text: str) -> dict[str, float]:
     return _parse_named_metrics(text, _CACHE_COUNTERS)
 
 
+@dataclass(frozen=True)
+class PgWindowStats:
+    """Locust 窗口前后的 PostgreSQL 工作量快照（事务与 pg_stat_statements 调用数）。"""
+
+    xact_before: int | None = None
+    xact_after: int | None = None
+    sql_before: tuple[int, int] | None = None
+    sql_after: tuple[int, int] | None = None
+
+
 def compute_cache_window_metrics(
     before_text: str,
     after_text: str,
-    db_xact_before: int | None,
-    db_xact_after: int | None,
+    pg_stats: PgWindowStats,
     *,
     cache_enabled: bool = True,
 ) -> dict:
-    """按 Locust 窗口前后两份 /metrics 与 pg_stat_database.xact_commit 计算增量指标。"""
+    """按 Locust 窗口前后 /metrics 与 PostgreSQL 统计计算缓存命中及 SQL 请求减少量。"""
     before = _parse_cache_counters(before_text)
     after = _parse_cache_counters(after_text)
     deltas = {
@@ -60,6 +69,7 @@ def compute_cache_window_metrics(
         for name in _CACHE_COUNTERS
     }
     cache_lookups = deltas["cache_hits_total"] + deltas["cache_misses_total"]
+    sql_delta = _tuple_delta(pg_stats.sql_before, pg_stats.sql_after)
     return {
         "cache_enabled": cache_enabled,
         "cache_hits_delta": deltas["cache_hits_total"],
@@ -67,13 +77,28 @@ def compute_cache_window_metrics(
         "cache_hit_rate": deltas["cache_hits_total"] / cache_lookups if cache_lookups else None,
         "cache_invalidations_delta": deltas["cache_invalidations_total"],
         "cache_fallback_errors_delta": deltas["cache_fallback_errors_total"],
-        "db_xact_commit_before": db_xact_before,
-        "db_xact_commit_after": db_xact_after,
-        "db_xact_delta": (
-            None if db_xact_before is None or db_xact_after is None
-            else db_xact_after - db_xact_before
-        ),
+        "db_xact_commit_before": pg_stats.xact_before,
+        "db_xact_commit_after": pg_stats.xact_after,
+        "db_xact_delta": _pair_delta(pg_stats.xact_before, pg_stats.xact_after),
+        "db_sql_calls_before": pg_stats.sql_before[0] if pg_stats.sql_before else None,
+        "db_sql_calls_after": pg_stats.sql_after[0] if pg_stats.sql_after else None,
+        "db_sql_calls_delta": sql_delta[0],
+        "db_sql_select_calls_before": pg_stats.sql_before[1] if pg_stats.sql_before else None,
+        "db_sql_select_calls_after": pg_stats.sql_after[1] if pg_stats.sql_after else None,
+        "db_sql_select_calls_delta": sql_delta[1],
     }
+
+
+def _pair_delta(before: int | None, after: int | None) -> int | None:
+    return None if before is None or after is None else after - before
+
+
+def _tuple_delta(
+    before: tuple[int, int] | None, after: tuple[int, int] | None
+) -> tuple[int | None, int | None]:
+    if before is None or after is None:
+        return None, None
+    return after[0] - before[0], after[1] - before[1]
 
 
 def build_cache_status(*, cache_enabled: bool, redis_image: str = "redis:7-alpine") -> str:

@@ -4,7 +4,7 @@ import sys
 
 import pytest
 
-from scripts.benchmark_utils import build_cache_status, compute_cache_window_metrics
+from scripts.benchmark_utils import PgWindowStats, build_cache_status, compute_cache_window_metrics
 from scripts.run_benchmark import build_benchmark_command
 
 pytestmark = pytest.mark.unit
@@ -33,8 +33,9 @@ cache_fallback_errors_total 1.0
 
 
 def test_compute_cache_window_metrics_delta_and_hit_rate():
+    stats = PgWindowStats(1200, 1350, (9000, 6000), (9500, 6100))
     result = compute_cache_window_metrics(
-        _METRICS_BEFORE, _METRICS_AFTER, 1200, 1350, cache_enabled=True
+        _METRICS_BEFORE, _METRICS_AFTER, stats, cache_enabled=True
     )
 
     assert result["cache_enabled"] is True
@@ -46,14 +47,15 @@ def test_compute_cache_window_metrics_delta_and_hit_rate():
     assert result["db_xact_commit_before"] == 1200
     assert result["db_xact_commit_after"] == 1350
     assert result["db_xact_delta"] == 150
+    assert result["db_sql_calls_delta"] == 500
+    assert result["db_sql_select_calls_delta"] == 100
 
 
 def test_compute_cache_window_metrics_no_cache_calls():
     result = compute_cache_window_metrics(
         "cache_hits_total 0.0\ncache_misses_total 0.0\n",
         "cache_hits_total 0.0\ncache_misses_total 0.0\n",
-        100,
-        118,
+        PgWindowStats(100, 118),
         cache_enabled=False,
     )
 
@@ -62,6 +64,8 @@ def test_compute_cache_window_metrics_no_cache_calls():
     assert result["cache_misses_delta"] == 0.0
     assert result["cache_hit_rate"] is None
     assert result["db_xact_delta"] == 18
+    assert result["db_sql_calls_delta"] is None
+    assert result["db_sql_select_calls_delta"] is None
 
 
 def test_build_cache_status_reflects_actual_flag():
