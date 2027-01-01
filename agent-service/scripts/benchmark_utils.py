@@ -156,3 +156,17 @@ def build_locust_command(
         "--csv-full-history",
         "--only-summary",
     ]
+
+
+def build_uvicorn_command(
+    *, python_executable: str, host: str, port: int, sys_platform: str
+) -> list[str]:
+    """Windows 需要显式 SelectorEventLoop；Linux CI 沿用 uvicorn 默认事件循环。"""
+    cmd = [
+        python_executable, "-m", "uvicorn", "app.main:app",
+        "--host", host, "--port", str(port),
+    ]
+    if sys_platform == "win32":
+        cmd += ["--loop", "asyncio:SelectorEventLoop"]
+    cmd.append("--no-access-log")
+    return cmd

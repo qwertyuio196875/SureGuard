@@ -1,16 +1,18 @@
 name: Performance
 
-# 独立性能任务：仅手动触发，不属于 PR 必需检查，不阻塞功能质量流水线。
-# 定时触发（schedule）与 Locust 基线比较由工单 10 在此文件扩展。
+# 独立性能回归任务：仅手动触发或每日定时触发，不属于 PR 必需检查，不阻塞功能质量流水线。
+# 按基线 JSON 容差比较延迟分位数与错误率；失败时仍通过 if: always() 上传压测与比较报告。
 on:
   workflow_dispatch:
+  schedule:
+    - cron: "17 3 * * *" # 每天 UTC 03:17（避开整点）
 
 permissions:
   contents: read
 
 jobs:
-  perf-smoke:
-    name: pytest (perf smoke)
+  perf-regression:
+    name: 性能回归基线比较（不阻塞 PR）
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -29,7 +31,29 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
-      # perf 用例通过 conftest 的 Testcontainers 自举 PostgreSQL 16 + Redis 7，
-      # 由独立子进程运行 scripts/sse_concurrency.py，不依赖外部压测环境。
-      - name: Run perf smoke
-        run: uv run pytest -m perf -q tests/test_sse_concurrency_perf.py
+      # run_benchmark.py 自起隔离 PostgreSQL 16 + Redis 7 容器与本地 uvicorn，
+      # 并通过 uv run --no-project 隔离拉起 Locust 2.49.0，无需预装 locust。
+      - name: Run benchmark against baseline scenario
+        run: >-
+          uv run python scripts/run_benchmark.py
+          --tag perf-ci --cache-enabled --users 30 --spawn-rate 10 --run-time 45s
+
+      - name: Compare with baseline
+        run: >-
+          uv run python scripts/compare_perf.py
+          --baseline ../benchmarks/perf-baseline.json
+          --current ../benchmarks/results/perf-ci
+          --json-out ../benchmarks/results/perf-ci/comparison.json
+          --md-out ../benchmarks/results/perf-ci/comparison.md
+
+      - name: Append comparison to step summary
+        if: always() && hashFiles('benchmarks/results/perf-ci/comparison.md') != ''
+        run: cat ../benchmarks/results/perf-ci/comparison.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload benchmark and comparison reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: perf-regression-report
+          path: benchmarks/results/perf-ci/
+          if-no-files-found: warn
