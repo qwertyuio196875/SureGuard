@@ -9,6 +9,7 @@
 """
 import re
 
+import pytest
 from langchain_core.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import text
@@ -18,7 +19,10 @@ from app.agents.orchestrator import init_insurance_agent
 from app.agents.schemas import RouteResult
 from app.infra.database import engine
 from tests.conftest import TEST_USER_ID
-from tests.test_claims_query import _ask, _seed_user
+from tests.factories import create_user
+from tests.test_claims_query import _ask
+
+pytestmark = pytest.mark.integration
 
 HANDOFF_THREAD_ID = "pytest-handoff-thread"
 _REQUEST = "我在小程序提交的理赔材料连续被打回两次，实在弄不明白，帮我转人工处理吧！"
@@ -36,7 +40,7 @@ async def _handoff_graph(monkeypatch):
 
 async def test_handoff_creates_ticket_row_and_returns_number(db_session, session_factory, monkeypatch):
     """命中转人工：工单落库（用户/会话/摘要/状态/时间齐全），回复含与库中一致的受理编号，轨迹记录建单动作。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
 
     graph = await _handoff_graph(monkeypatch)
     result = await _ask(graph, HANDOFF_THREAD_ID, _REQUEST, session_factory)
@@ -79,7 +83,7 @@ async def test_handoff_creates_ticket_row_and_returns_number(db_session, session
 
 async def test_handoff_without_login_context_creates_no_ticket(db_session, monkeypatch):
     """登录上下文缺失：引导重新登录，不建单、不写建单动作。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
 
     graph = await _handoff_graph(monkeypatch)
     result = await graph.ainvoke(
