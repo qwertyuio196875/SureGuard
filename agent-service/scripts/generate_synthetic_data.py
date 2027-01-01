@@ -7,7 +7,7 @@
 import argparse
 import asyncio
 from datetime import datetime, timedelta, timezone
-from urllib.parse import quote_plus, urlsplit, urlunsplit
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid5
 
 from sqlalchemy import text
@@ -50,9 +50,7 @@ def _id_range(seed: int) -> tuple[int, int | None]:
 
 
 def _default_dsn() -> str:
-    """settings.db.url 漏了库名路径，显式补上 DB_NAME。"""
-    parts = urlsplit(settings.db.url)
-    return urlunsplit((parts.scheme, parts.netloc, f"/{quote_plus(settings.db.name)}", "", ""))
+    return settings.db.build_url("postgresql+asyncpg")
 
 
 def _asyncpg_dsn(dsn: str) -> str:

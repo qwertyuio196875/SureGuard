@@ -58,19 +58,13 @@ def _start_postgres_container() -> str | None:
 
 def _upgrade_database() -> None:
     """执行 Alembic 迁移；已有旧结构但未 stamp 的库先 stamp baseline，避免重复建表。"""
-    from urllib.parse import quote_plus
-
     import sqlalchemy as sa
     from alembic import command
     from alembic.config import Config
 
-    # 显式拼库名：app 的 DatabaseSettings.build_url 漏 path，不能直接复用
-    url = (
-        f"postgresql+psycopg://{quote_plus(os.environ['DB_USER'])}:"
-        f"{quote_plus(os.environ.get('DB_PASSWORD', ''))}@"
-        f"{os.environ.get('DB_HOST', 'localhost')}:{os.environ.get('DB_PORT', '5432')}/"
-        f"{os.environ.get('DB_NAME', 'insurance')}"
-    )
+    from app.core.config import DatabaseSettings
+
+    url = DatabaseSettings().build_url("postgresql+psycopg")
     cfg = Config(str(_ALEMBIC_INI))
     cfg.attributes["connection_url"] = url
     engine = sa.create_engine(url, poolclass=sa.pool.NullPool)

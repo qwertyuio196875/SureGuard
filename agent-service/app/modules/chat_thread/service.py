@@ -2,13 +2,17 @@ from uuid import UUID
 
 from langchain_core.messages import HumanMessage, AIMessage
 from langgraph.graph.state import CompiledStateGraph
+from pydantic import TypeAdapter
 from sqlalchemy.ext.asyncio import AsyncSession
 
-from app.infra.redis import cache_delete
+from app.core.config import settings
+from app.infra.redis import cache_delete, cache_get_or_load, thread_list_key
 from .exceptions import ChatThreadNotFound
 from .repository import ChatThreadRepository
 from .models import ChatThread
-from .schemas import ChatHistoryResponse, ChatMessageResponse
+from .schemas import ChatHistoryResponse, ChatMessageResponse, ChatThreadResponse
+
+_THREADS_ADAPTER = TypeAdapter(list[ChatThreadResponse])
 
 class ChatThreadService:
 
@@ -25,11 +29,20 @@ class ChatThreadService:
             # 新增对象，就是插入一条数据
             await self.repository.add(chat_thread)
         # 事务提交成功后失效该用户的会话列表缓存
-        await cache_delete(f"chat_thread:list:{user_id}")
+        await cache_delete(thread_list_key(user_id))
         return chat_thread
 
     async def list_by_user(self, user_id: int):
         return await self.repository.list_by_user_id(user_id)
+
+    async def list_by_user_cached(self, user_id: int) -> list[ChatThreadResponse]:
+        return await cache_get_or_load(
+            thread_list_key(user_id),
+            _THREADS_ADAPTER,
+            lambda: self.list_by_user(user_id),
+            ttl=settings.redis.ttl_thread,
+            empty_ttl=settings.redis.ttl_empty,
+        )
 
     async def remove(self, user_id: int, id: str):
         async with self.session.begin():
@@ -41,7 +54,7 @@ class ChatThreadService:
             await self.agent.checkpointer.adelete_thread(id)
             # 3.删除会话
             await self.repository.delete(chat_thread)
-        await cache_delete(f"chat_thread:list:{user_id}")
+        await cache_delete(thread_list_key(user_id))
 
     async def rename(self, user_id: int , id: str, title: str):
         async with self.session.begin():
@@ -55,7 +68,7 @@ class ChatThreadService:
             # 3.刷新数据
             await self.session.flush()
             await self.session.refresh(chat_thread)
-        await cache_delete(f"chat_thread:list:{user_id}")
+        await cache_delete(thread_list_key(user_id))
         # 4.返回
         return chat_thread
 

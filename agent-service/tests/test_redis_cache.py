@@ -380,6 +380,40 @@ async def test_metrics_endpoint_exposes_cache_counters(
         assert f"# TYPE {name}_total counter" in response.text
 
 
+@pytest.mark.parametrize("raw", ["{not-json", '{"unexpected": true}'])
+async def test_corrupted_cache_falls_back_to_db_and_refreshes(
+    client, redis_client, chat_thread, raw
+):
+    """缓存损坏或结构过期时接口仍 200，回源数据库并覆盖刷新坏 key。"""
+    from app.infra.redis import product_catalog_key, thread_list_key
+
+    key = product_catalog_key(None)
+    await redis_client.set(key, raw)
+    response = await client.get("/api/v1/products")
+    assert response.status_code == 200
+    assert len(response.json()) >= 1
+    assert await redis_client.get(key) != raw
+    assert (await client.get("/api/v1/products")).json() == response.json()
+
+    thread_key = thread_list_key(TEST_USER_ID)
+    await redis_client.set(thread_key, raw)
+    threads = await client.get(
+        "/api/v1/chat-threads", headers={"x-user-id": str(TEST_USER_ID)}
+    )
+    assert threads.status_code == 200
+    assert len(threads.json()) == 1
+    assert (await redis_client.get(thread_key)) != raw
+
+
+def test_cache_key_builders_match_http_keys():
+    """集中管理的 key 构造函数与接口/失效侧使用的字符串一致。"""
+    from app.infra.redis import product_catalog_key, thread_list_key
+
+    assert product_catalog_key(None) == "product:catalog:all"
+    assert product_catalog_key("medical") == "product:catalog:medical"
+    assert thread_list_key(TEST_USER_ID) == f"chat_thread:list:{TEST_USER_ID}"
+
+
 async def test_redis_disabled_serves_from_db(client, chat_thread, monkeypatch):
     """禁用 Redis 时服务仍正常返回数据库数据。"""
     from app.infra import redis as redis_infra

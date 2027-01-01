@@ -1,9 +1,11 @@
 """Redis 缓存：短超时连接、TTL 抖动与 Cache-Aside 读写失效。"""
 import asyncio
+from collections.abc import Awaitable, Callable
 import random
+from typing import TypeVar
 
 import redis.asyncio as aioredis
-from pydantic import TypeAdapter
+from pydantic import TypeAdapter, ValidationError
 from redis.exceptions import RedisError
 
 from app.core.config import settings
@@ -18,7 +20,18 @@ from app.infra.metrics import (
 logger = get_logger(__name__)
 # 网络/超时类异常均归入缓存故障回源，不吞业务与编程错误
 _CACHE_ERRORS = (RedisError, OSError, asyncio.TimeoutError)
+T = TypeVar("T")
 _client: aioredis.Redis | None = None
+
+
+def product_catalog_key(category: str | None) -> str:
+    """产品目录缓存 key，读写两端共用。"""
+    return "product:catalog:all" if category is None else f"product:catalog:{category}"
+
+
+def thread_list_key(user_id: int) -> str:
+    """用户会话列表缓存 key，读写两端共用。"""
+    return f"chat_thread:list:{user_id}"
 
 
 def get_redis() -> aioredis.Redis | None:
@@ -48,15 +61,34 @@ def _ttl_with_jitter(base: int) -> int:
     return int(base * (1 + random.uniform(0, settings.redis.ttl_jitter)))
 
 
+async def _decode_hit(
+    client: aioredis.Redis, key: str, adapter: TypeAdapter[T], raw: str
+) -> T | None:
+    """校验缓存命中值；内容损坏或结构过期时清理坏 key 并视为未命中。"""
+    cache_hits.inc()
+    try:
+        return adapter.validate_json(raw)
+    except (ValidationError, ValueError):
+        # 不打印 payload 防止敏感信息进入日志；回源后覆盖刷新该 key
+        cache_misses.inc()
+        logger.warning("redis=%s 缓存反序列化失败，回源数据库并刷新缓存", key)
+        try:
+            await client.delete(key)
+        except _CACHE_ERRORS as exc:
+            cache_fallback_errors.inc()
+            logger.warning("redis=%s 删除损坏缓存失败: %s", key, exc)
+        return None
+
+
 async def cache_get_or_load(
     key: str,
-    adapter: TypeAdapter,
-    loader,
+    adapter: TypeAdapter[T],
+    loader: Callable[[], Awaitable[T]],
     *,
     ttl: int,
     empty_ttl: int | None = None,
-):
-    """先读缓存；未命中则加载数据并用 SET EX 原子写入（空结果使用短 TTL）。"""
+) -> T:
+    """先读缓存；未命中或内容损坏则加载数据并用 SET EX 原子写入（空结果使用短 TTL）。"""
     client = get_redis()
     if client is None:
         return await loader()
@@ -66,12 +98,12 @@ async def cache_get_or_load(
         cache_fallback_errors.inc()
         logger.warning("redis=%s 读取失败，回源数据库: %s", key, exc)
         return await loader()
-
     if raw is not None:
-        cache_hits.inc()
-        return adapter.validate_json(raw)
-
-    cache_misses.inc()
+        cached = await _decode_hit(client, key, adapter, raw)
+        if cached is not None:
+            return cached
+    else:
+        cache_misses.inc()
     result = await loader()
     entry_ttl = ttl if result or empty_ttl is None else empty_ttl
     try:

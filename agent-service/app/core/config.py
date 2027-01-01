@@ -1,4 +1,5 @@
 from pathlib import Path
+from urllib.parse import quote_plus
 
 from pydantic import Field, computed_field, PostgresDsn
 from pydantic_settings import BaseSettings, SettingsConfigDict
@@ -34,14 +35,15 @@ class DatabaseSettings(EnvSettings):
     pool_timeout: int = Field(alias="DB_POOL_TIMEOUT", default=30)
     pool_recycle: int = Field(alias="DB_POOL_RECYCLE", default=1800)
 
-    def build_url(self, scheme: str):
-        # 自动拼接URL路径
+    def build_url(self, scheme: str) -> str:
+        # 凭据含 @ : / # % 等字符时需先转义，否则 URL 解析/VALIDATION 会失败
         return PostgresDsn.build(
             scheme=scheme,
             host=self.host,
             port=self.port,
-            username=self.user,
-            password=self.password
+            username=quote_plus(self.user),
+            password=quote_plus(self.password),
+            path=self.name,
         ).encoded_string()
 
     @computed_field
