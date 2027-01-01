@@ -12,6 +12,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import socket
 import subprocess
 import sys
 import time
@@ -25,7 +26,9 @@ if str(_SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVICE_DIR))
 
 from scripts.benchmark_utils import (  # noqa: E402
+    build_cache_status,
     build_locust_command,
+    compute_cache_window_metrics,
     parse_metrics,
     summarize_locust_stats,
 )
@@ -50,6 +53,41 @@ def build_docker_run_command(
         "-p", f"{db_port}:5432",
         "postgres:16",
     ]
+
+
+def build_redis_run_command(*, container_name: str, redis_port: int) -> list[str]:
+    """构造隔离压测 Redis 容器命令，宿主端口独立以避开本机 6379。"""
+    return [
+        "docker", "run", "-d", "--name", container_name,
+        "-p", f"{redis_port}:6379",
+        "redis:7-alpine",
+    ]
+
+
+def _wait_for_port(port: int, timeout_seconds: float = 30.0) -> None:
+    deadline = time.monotonic() + timeout_seconds
+    while time.monotonic() < deadline:
+        try:
+            with socket.create_connection(("127.0.0.1", port), timeout=0.5):
+                return
+        except OSError:
+            time.sleep(0.2)
+    raise RuntimeError(f"宿主端口 {port} 在 {timeout_seconds}s 内未就绪")
+
+
+def _fetch_metrics(base_url: str) -> str:
+    with urlopen(f"{base_url}/metrics", timeout=5) as response:
+        return response.read().decode("utf-8")
+
+
+def _pg_xact_commit(container_name: str) -> int:
+    """读取压测库 pg_stat_database.xact_commit，作为数据库事务工作量代理指标。"""
+    proc = subprocess.run(
+        ["docker", "exec", container_name, "psql", "-U", "insurance", "-d", "insurance",
+         "-t", "-A", "-c", "SELECT xact_commit FROM pg_stat_database WHERE datname='insurance'"],
+        capture_output=True, text=True, check=True,
+    )
+    return int(proc.stdout.strip())
 
 
 def _total_memory_bytes() -> int | None:
@@ -155,8 +193,9 @@ def _no_proxy_env(extra_proxy: bool) -> dict[str, str]:
 
 def build_benchmark_command(args: argparse.Namespace) -> str:
     """输出与本次采集等价的完整复现命令（不含密钥）。"""
+    executable = f'"{sys.executable}"' if " " in sys.executable else sys.executable
     parts = [
-        r".\.venv\Scripts\python.exe", "scripts\\run_benchmark.py",
+        executable, "scripts\\run_benchmark.py",
         "--tag", args.tag,
         "--users", str(args.users),
         "--spawn-rate", str(args.spawn_rate),
@@ -164,6 +203,7 @@ def build_benchmark_command(args: argparse.Namespace) -> str:
         "--app-port", str(args.app_port),
         "--db-port", str(args.db_port),
         "--container-name", args.container_name,
+        "--cache-enabled" if args.cache_enabled else "--no-cache-enabled",
         "--sse-concurrency", str(args.sse_concurrency),
         "--sse-pool-size", str(args.sse_pool_size),
         "--sse-max-overflow", str(args.sse_max_overflow),
@@ -171,13 +211,16 @@ def build_benchmark_command(args: argparse.Namespace) -> str:
         "--sse-chunk-delay", str(args.sse_chunk_delay),
         "--sse-chunks", str(args.sse_chunks),
     ]
+    if args.cache_enabled:
+        parts += ["--redis-port", str(args.redis_port),
+                  "--redis-container-name", args.redis_container_name]
     if args.keep_container:
         parts.append("--keep-container")
     return " ".join(parts)
 
 
 def _write_summary(result_dir: Path, locust_summary: dict | None, sse_result: dict | None,
-                   environment: dict) -> None:
+                   environment: dict, cache_window: dict | None = None) -> None:
     lines = [
         f"# 性能基准结果：{environment['tag']}",
         "",
@@ -226,7 +269,31 @@ def _write_summary(result_dir: Path, locust_summary: dict | None, sse_result: di
         lines.append("- 未采集（--skip-sse 或执行失败，见 environment.json）。")
     lines += [
         "",
-        "## 缓存接入前表现与受阻说明",
+        "## Locust 窗口缓存与数据库工作量",
+        "",
+    ]
+    if cache_window:
+        hit_rate = cache_window["cache_hit_rate"]
+        hit_rate_line = (
+            f"- 缓存命中增量={cache_window['cache_hits_delta']:g}，"
+            f"未命中增量={cache_window['cache_misses_delta']:g}，"
+            f"缓存命中率={hit_rate * 100:.2f}%"
+            if hit_rate is not None
+            else "- 缓存命中增量=0，未命中增量=0，缓存命中率=无缓存调用"
+        )
+        lines += [
+            hit_rate_line,
+            f"- 失效删除增量={cache_window['cache_invalidations_delta']:g}，"
+            f"回源错误增量={cache_window['cache_fallback_errors_delta']:g}",
+            f"- PostgreSQL xact_commit：{cache_window['db_xact_commit_before']} → "
+            f"{cache_window['db_xact_commit_after']}（Locust 窗口事务提交增量="
+            f"{cache_window['db_xact_delta']}）",
+        ]
+    else:
+        lines.append("- 未采集（--skip-locust 或执行失败，见 environment.json）。")
+    lines += [
+        "",
+        "## 缓存配置与受阻说明",
         "",
         f"- {environment['cache_status']}。",
         f"- 受阻说明：{environment['blockers']}",
@@ -235,7 +302,8 @@ def _write_summary(result_dir: Path, locust_summary: dict | None, sse_result: di
         "",
         "- `environment.json`：机器/容器/参数/命令/提交哈希",
         "- `locust_stats.csv`、`locust_stats_history.csv`、`locust_failures.csv`、`locust_summary.json`",
-        "- `metrics_after_locust.txt`、`metrics_snapshot.json`",
+        "- `metrics_before_locust.txt`、`metrics_after_locust.txt`、`metrics_snapshot.json`、"
+        "`cache_window_metrics.json`",
         "- `sse_concurrency.json`",
         "",
     ]
@@ -251,6 +319,10 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--app-port", type=int, default=58101)
     parser.add_argument("--db-port", type=int, default=55432)
     parser.add_argument("--container-name", default="sureguard-bench-pg")
+    parser.add_argument("--cache-enabled", action=argparse.BooleanOptionalAction, default=True,
+                        help="同一优化后代码上是否启用 Redis 缓存（默认启用）")
+    parser.add_argument("--redis-port", type=int, default=56379)
+    parser.add_argument("--redis-container-name", default="sureguard-bench-redis")
     parser.add_argument("--keep-container", action="store_true")
     parser.add_argument("--skip-locust", action="store_true")
     parser.add_argument("--skip-sse", action="store_true")
@@ -279,10 +351,14 @@ def main(argv: list[str] | None = None) -> int:
         **DUMMY_KEYS,
     }
     container_created = False
+    redis_container_created = False
+    postgres_info: dict = {}
+    redis_info: dict = {}
     uvicorn_process: subprocess.Popen | None = None
     uvicorn_log = None
     locust_summary: dict | None = None
     sse_result: dict | None = None
+    cache_window: dict | None = None
     environment: dict = {}
 
     try:
@@ -312,9 +388,26 @@ def main(argv: list[str] | None = None) -> int:
             time.sleep(0.5)
         print("[bench] Alembic upgrade head 完成")
 
+        # 1b. 隔离 Redis（仅在缓存开启场景启动）
+        if args.cache_enabled:
+            subprocess.run(["docker", "rm", "-f", args.redis_container_name], capture_output=True)
+            subprocess.run(
+                build_redis_run_command(
+                    container_name=args.redis_container_name,
+                    redis_port=args.redis_port,
+                ),
+                check=True, capture_output=True, text=True,
+            )
+            redis_container_created = True
+            _wait_for_port(args.redis_port)
+            print(f"[bench] Redis 容器 {args.redis_container_name} 已启动，端口 {args.redis_port}")
+
         # 2. 本地真实 uvicorn（离线哑值 key，lifespan 不联网）
         uvicorn_env = _no_proxy_env(extra_proxy=False)
         uvicorn_env.update(db_env)
+        uvicorn_env["REDIS_ENABLED"] = "true" if args.cache_enabled else "false"
+        if args.cache_enabled:
+            uvicorn_env["REDIS_URL"] = f"redis://127.0.0.1:{args.redis_port}/0"
         uvicorn_log = (result_dir / "uvicorn.log").open("w", encoding="utf-8")
         uvicorn_process = subprocess.Popen(
             [
@@ -331,8 +424,11 @@ def main(argv: list[str] | None = None) -> int:
         seeded = _seed_chat_threads(base_url, count=5)
         print(f"[bench] uvicorn 就绪，预置会话 {len(seeded)} 条")
 
-        # 3. Locust 非 SSE 场景
+        # 3. Locust 非 SSE 场景（窗口前后各抓一次 /metrics 与 PG xact_commit）
         if not args.skip_locust:
+            metrics_before_text = _fetch_metrics(base_url)
+            (result_dir / "metrics_before_locust.txt").write_text(metrics_before_text, encoding="utf-8")
+            xact_before = _pg_xact_commit(args.container_name)
             csv_prefix = result_dir / "locust"
             cmd = build_locust_command(
                 locustfile=_SERVICE_DIR / "scripts" / "locustfile.py",
@@ -361,13 +457,22 @@ def main(argv: list[str] | None = None) -> int:
             print(f"[bench] Locust 完成：{locust_summary['requests']} 请求，"
                   f"RPS={locust_summary['rps']:.2f}，p95={locust_summary['p95_ms']:.1f}ms")
 
-            with urlopen(f"{base_url}/metrics", timeout=5) as response:
-                metrics_text = response.read().decode("utf-8")
+            metrics_text = _fetch_metrics(base_url)
             (result_dir / "metrics_after_locust.txt").write_text(metrics_text, encoding="utf-8")
             (result_dir / "metrics_snapshot.json").write_text(
                 json.dumps(parse_metrics(metrics_text), ensure_ascii=False, indent=2) + "\n",
                 encoding="utf-8",
             )
+            xact_after = _pg_xact_commit(args.container_name)
+            cache_window = compute_cache_window_metrics(
+                metrics_before_text, metrics_text, xact_before, xact_after,
+                cache_enabled=args.cache_enabled,
+            )
+            (result_dir / "cache_window_metrics.json").write_text(
+                json.dumps(cache_window, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+            )
+            print(f"[bench] Locust 窗口缓存命中率="
+                  f"{cache_window['cache_hit_rate']}，db_xact_delta={cache_window['db_xact_delta']}")
 
         # 4. SSE 长流并发（独立进程，导入 app 前设置小池）
         if not args.skip_sse:
@@ -398,9 +503,16 @@ def main(argv: list[str] | None = None) -> int:
                 uvicorn_process.kill()
         if uvicorn_log is not None:
             uvicorn_log.close()
+        # 在清理前采集真实容器元数据
+        postgres_info = _docker_inspect(args.container_name)
+        if args.cache_enabled:
+            redis_info = _docker_inspect(args.redis_container_name)
         if container_created and not args.keep_container:
             subprocess.run(["docker", "rm", "-f", args.container_name], capture_output=True)
             print(f"[bench] 已清理容器 {args.container_name}")
+        if redis_container_created and not args.keep_container:
+            subprocess.run(["docker", "rm", "-f", args.redis_container_name], capture_output=True)
+            print(f"[bench] 已清理容器 {args.redis_container_name}")
 
     blockers = "无，全部场景采集成功。"
     if sse_result and sse_result["failed"] > 0:
@@ -420,11 +532,19 @@ def main(argv: list[str] | None = None) -> int:
             "total_memory_bytes": _total_memory_bytes(),
             "python_version": platform.python_version(),
         },
-        "postgres_container": _docker_inspect(args.container_name) if args.keep_container else {
+        "postgres_container": postgres_info or {
             "image": "postgres:16",
             "host_port": args.db_port,
             "init_method": "alembic upgrade head",
             "note": "容器已在采集结束后清理",
+        },
+        "redis": {
+            "enabled": args.cache_enabled,
+            "image": "redis:7-alpine",
+            "container_name": args.redis_container_name if args.cache_enabled else None,
+            "host_port": args.redis_port if args.cache_enabled else None,
+            "url": f"redis://127.0.0.1:{args.redis_port}/0" if args.cache_enabled else None,
+            "inspect": redis_info,
         },
         "app_pool_config": {
             key: db_env[key]
@@ -449,10 +569,7 @@ def main(argv: list[str] | None = None) -> int:
             "chunks": args.sse_chunks,
             "request_timeout_seconds": args.sse_request_timeout,
         },
-        "cache_status": (
-            "未接入 Redis 缓存，产品目录与会话列表均直连 PostgreSQL（优化前基线）"
-            if args.tag == "before" else "优化后配置，详见对应 commit 与实现"
-        ),
+        "cache_status": build_cache_status(cache_enabled=args.cache_enabled),
         "blockers": blockers,
         "reproduction_command": build_benchmark_command(args),
         "locust_runner": "uv run --no-project --default-index https://pypi.org/simple/ "
@@ -462,7 +579,7 @@ def main(argv: list[str] | None = None) -> int:
     (result_dir / "environment.json").write_text(
         json.dumps(environment, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
     )
-    _write_summary(result_dir, locust_summary, sse_result, environment)
+    _write_summary(result_dir, locust_summary, sse_result, environment, cache_window)
     print(f"[bench] 结果已写入 {result_dir}")
     return 0
 

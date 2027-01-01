@@ -9,6 +9,13 @@ METRIC_NAMES = (
     "active_sse_streams",
 )
 
+_CACHE_COUNTERS = (
+    "cache_hits_total",
+    "cache_misses_total",
+    "cache_invalidations_total",
+    "cache_fallback_errors_total",
+)
+
 
 def parse_metrics(text: str) -> dict[str, float]:
     """从 Prometheus 文本格式中读取所需 gauge 的当前值。"""
@@ -20,6 +27,63 @@ def parse_metrics(text: str) -> dict[str, float]:
         if name in METRIC_NAMES:
             values[name] = float(rest.split()[0])
     return values
+
+
+def _parse_cache_counters(text: str) -> dict[str, float]:
+    """从 Prometheus 文本格式中读取缓存 Counter 的累计值。"""
+    values: dict[str, float] = {}
+    for line in text.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        name, _, rest = line.partition(" ")
+        if name in _CACHE_COUNTERS:
+            values[name] = float(rest.split()[0])
+    return values
+
+
+def compute_cache_window_metrics(
+    before_text: str,
+    after_text: str,
+    db_xact_before: int | None,
+    db_xact_after: int | None,
+    *,
+    cache_enabled: bool = True,
+) -> dict:
+    """按 Locust 窗口前后两份 /metrics 与 pg_stat_database.xact_commit 计算增量指标。"""
+    before = _parse_cache_counters(before_text)
+    after = _parse_cache_counters(after_text)
+    deltas = {
+        name: after.get(name, 0.0) - before.get(name, 0.0)
+        for name in _CACHE_COUNTERS
+    }
+    cache_lookups = deltas["cache_hits_total"] + deltas["cache_misses_total"]
+    return {
+        "cache_enabled": cache_enabled,
+        "cache_hits_delta": deltas["cache_hits_total"],
+        "cache_misses_delta": deltas["cache_misses_total"],
+        "cache_hit_rate": deltas["cache_hits_total"] / cache_lookups if cache_lookups else None,
+        "cache_invalidations_delta": deltas["cache_invalidations_total"],
+        "cache_fallback_errors_delta": deltas["cache_fallback_errors_total"],
+        "db_xact_commit_before": db_xact_before,
+        "db_xact_commit_after": db_xact_after,
+        "db_xact_delta": (
+            None if db_xact_before is None or db_xact_after is None
+            else db_xact_after - db_xact_before
+        ),
+    }
+
+
+def build_cache_status(*, cache_enabled: bool, redis_image: str = "redis:7-alpine") -> str:
+    """按实际缓存开关生成环境描述，避免硬编码“优化前/后”。"""
+    if cache_enabled:
+        return (
+            f"已接入 Redis 缓存（{redis_image}，REDIS_ENABLED=true）："
+            "产品目录与会话列表采用 Cache-Aside 读取，写后删除对应缓存 key"
+        )
+    return (
+        "本代码关闭 Redis 缓存（REDIS_ENABLED=false）：产品目录与会话列表均直连 PostgreSQL"
+        "（同一优化后代码的缓存关闭对照）"
+    )
 
 
 def _float_or_zero(value: str | None) -> float:
