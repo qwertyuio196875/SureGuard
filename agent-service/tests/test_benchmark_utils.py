@@ -7,6 +7,7 @@ import pytest
 pytestmark = pytest.mark.unit
 
 from scripts.benchmark_utils import (
+    LocustLoad,
     build_locust_command,
     build_uvicorn_command,
     parse_metrics,
@@ -91,9 +92,7 @@ def test_build_locust_command_uses_isolated_python314_and_headless_flags():
     cmd = build_locust_command(
         locustfile=Path("scripts/locustfile.py"),
         host="http://127.0.0.1:58101",
-        users=30,
-        spawn_rate=10,
-        run_time="45s",
+        load=LocustLoad(users=30, spawn_rate=10, run_time="45s"),
         csv_prefix=Path("benchmarks/results/before/locust"),
     )
     assert cmd[:4] == ["uv", "run", "--no-project", "--default-index"]

@@ -1,5 +1,6 @@
 """压测编排的纯逻辑工具：CSV/指标解析与可复现命令构造。"""
 import csv
+from dataclasses import dataclass
 from pathlib import Path
 
 METRIC_NAMES = (
@@ -16,29 +17,31 @@ _CACHE_COUNTERS = (
     "cache_fallback_errors_total",
 )
 
+_LOCUST_INDEX_URL = "https://pypi.org/simple/"
+_LOCUST_VERSION = "2.49.0"
+_LOCUST_PYTHON_VERSION = "3.14"
 
-def parse_metrics(text: str) -> dict[str, float]:
-    """从 Prometheus 文本格式中读取所需 gauge 的当前值。"""
+
+def _parse_named_metrics(text: str, names: tuple[str, ...]) -> dict[str, float]:
+    """从 Prometheus 文本格式中读取给定名称集合的数值。"""
     values: dict[str, float] = {}
     for line in text.splitlines():
         if not line or line.startswith("#"):
             continue
         name, _, rest = line.partition(" ")
-        if name in METRIC_NAMES:
+        if name in names:
             values[name] = float(rest.split()[0])
     return values
+
+
+def parse_metrics(text: str) -> dict[str, float]:
+    """从 Prometheus 文本格式中读取所需 gauge 的当前值。"""
+    return _parse_named_metrics(text, METRIC_NAMES)
 
 
 def _parse_cache_counters(text: str) -> dict[str, float]:
     """从 Prometheus 文本格式中读取缓存 Counter 的累计值。"""
-    values: dict[str, float] = {}
-    for line in text.splitlines():
-        if not line or line.startswith("#"):
-            continue
-        name, _, rest = line.partition(" ")
-        if name in _CACHE_COUNTERS:
-            values[name] = float(rest.split()[0])
-    return values
+    return _parse_named_metrics(text, _CACHE_COUNTERS)
 
 
 def compute_cache_window_metrics(
@@ -129,28 +132,32 @@ def summarize_locust_stats(csv_path: Path) -> dict:
     }
 
 
+@dataclass(frozen=True)
+class LocustLoad:
+    """Locust 压力参数，打包传入避免命令构造函数参数过多。"""
+
+    users: int
+    spawn_rate: int
+    run_time: str
+
+
 def build_locust_command(
     *,
     locustfile: Path,
     host: str,
-    users: int,
-    spawn_rate: int,
-    run_time: str,
+    load: LocustLoad,
     csv_prefix: Path,
-    index_url: str = "https://pypi.org/simple/",
-    locust_version: str = "2.49.0",
-    python_version: str = "3.14",
 ) -> list[str]:
     """用隔离的 Python 3.14 环境调起 Locust，不改动项目 lock 与依赖。"""
     return [
-        "uv", "run", "--no-project", "--default-index", index_url,
-        "--python", python_version, "--with", f"locust=={locust_version}",
+        "uv", "run", "--no-project", "--default-index", _LOCUST_INDEX_URL,
+        "--python", _LOCUST_PYTHON_VERSION, "--with", f"locust=={_LOCUST_VERSION}",
         "locust",
         "-f", str(locustfile),
         "--headless",
-        "--users", str(users),
-        "--spawn-rate", str(spawn_rate),
-        "--run-time", run_time,
+        "--users", str(load.users),
+        "--spawn-rate", str(load.spawn_rate),
+        "--run-time", load.run_time,
         "--host", host,
         "--csv", str(csv_prefix),
         "--csv-full-history",

@@ -6,12 +6,13 @@
 """
 import argparse
 import asyncio
+from collections.abc import Iterator
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
-from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID, uuid5
 
-from sqlalchemy import text
-from sqlalchemy.ext.asyncio import AsyncConnection, create_async_engine
+from sqlalchemy import TextClause, text
+from sqlalchemy.ext.asyncio import AsyncConnection, AsyncEngine, create_async_engine
 
 from app.core.config import settings
 
@@ -44,6 +45,17 @@ _INSERT_CLAIMS = text(
 )
 
 
+@dataclass(frozen=True)
+class SyntheticDataConfig:
+    """合成数据规模与分批参数，避免生成函数参数过多。"""
+
+    users: int
+    products: int
+    claims: int
+    seed: int = 0
+    batch_size: int = 5000
+
+
 def _id_range(seed: int) -> tuple[int, int | None]:
     low = SYNTH_ID_START + seed * SYNTH_ID_STRIDE
     return low, low + SYNTH_ID_STRIDE
@@ -53,85 +65,102 @@ def _default_dsn() -> str:
     return settings.db.build_url("postgresql+asyncpg")
 
 
-def _asyncpg_dsn(dsn: str) -> str:
-    parts = urlsplit(dsn)
-    return urlunsplit(("postgresql+asyncpg", parts.netloc, parts.path or "/insurance", "", ""))
+def _user_rows(seed: int, low: int, start: int, end: int) -> list[dict[str, object]]:
+    return [
+        {
+            "id": low + i,
+            "username": f"{USERNAME_PREFIX}{seed}_{i}",
+            "email": f"{USERNAME_PREFIX}{seed}_{i}@synthetic.local",
+            "password_hash": "synthetic-only",
+            "display_name": f"{PRODUCT_NAME_PREFIX} 用户 {i}",
+            "status": "active",
+        }
+        for i in range(start, end)
+    ]
+
+
+def _product_rows(low: int, start: int, end: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for i in range(start, end):
+        min_premium = None if i % 20 == 0 else 100 + (i * 37) % 9000
+        rows.append(
+            {
+                "id": low + i,
+                "name": f"{PRODUCT_NAME_PREFIX} 产品 {i}",
+                "clause_name": f"{PRODUCT_NAME_PREFIX} 条款 {i}.pdf",
+                "category": CATEGORIES[i % len(CATEGORIES)],
+                "insurer": f"{PRODUCT_NAME_PREFIX} 保险公司",
+                "description": "[SYNTH] 性能验证合成产品",
+                "min_premium": min_premium,
+                "max_premium": None if min_premium is None else min_premium + 500,
+                # 混入停售产品，验证部分索引只覆盖在售行
+                "status": "inactive" if i % 10 == 0 else "active",
+            }
+        )
+    return rows
+
+
+def _claim_rows(config: SyntheticDataConfig, low: int, start: int, end: int) -> list[dict[str, object]]:
+    rows: list[dict[str, object]] = []
+    for i in range(start, end):
+        # 按插入顺序递减时间，贴合真实理赔按时间追加的物理分布，便于索引顺序扫描
+        submitted_at = _BASE_SUBMITTED_AT - timedelta(minutes=i)
+        rows.append(
+            {
+                "id": uuid5(_CLAIM_NAMESPACE, f"{config.seed}:{i}"),
+                "user_id": low + (i % config.users),
+                "product_id": low + (i % config.products) if config.products else None,
+                "claim_number": f"{CLAIM_NUMBER_PREFIX}-{config.seed}-{i}",
+                "claim_type": CATEGORIES[i % len(CATEGORIES)],
+                "amount": 500 + (i * 13) % 9500,
+                "description": "[SYNTH] 性能验证合成理赔",
+                "status": CLAIM_STATUSES[i % len(CLAIM_STATUSES)],
+                "submitted_at": submitted_at,
+                "updated_at": submitted_at + timedelta(days=1),
+            }
+        )
+    return rows
+
+
+def _row_batches(
+    config: SyntheticDataConfig,
+) -> Iterator[tuple[str, TextClause, list[dict[str, object]]]]:
+    """按外键依赖顺序（users → products → claims）逐批产出待插入行。"""
+    low, _ = _id_range(config.seed)
+    if config.users == 0 and config.claims > 0:
+        raise ValueError("claims > 0 时 users 必须大于 0（claims.user_id 有外键约束）")
+
+    for start in range(0, config.users, config.batch_size):
+        end = min(start + config.batch_size, config.users)
+        yield "users", _INSERT_USERS, _user_rows(config.seed, low, start, end)
+    for start in range(0, config.products, config.batch_size):
+        end = min(start + config.batch_size, config.products)
+        yield "products", _INSERT_PRODUCTS, _product_rows(low, start, end)
+    for start in range(0, config.claims, config.batch_size):
+        end = min(start + config.batch_size, config.claims)
+        yield "claims", _INSERT_CLAIMS, _claim_rows(config, low, start, end)
 
 
 async def generate_synthetic_data(
-    conn: AsyncConnection,
-    *,
-    users: int,
-    products: int,
-    claims: int,
-    seed: int = 0,
-    batch_size: int = 5000,
+    conn: AsyncConnection, config: SyntheticDataConfig
 ) -> dict[str, int]:
-    """分块批量插入合成数据；调用方负责事务提交/回滚。"""
-    low, _ = _id_range(seed)
+    """按批插入合成数据；调用方负责事务提交/回滚。"""
     inserted = {"users": 0, "products": 0, "claims": 0}
+    for name, sql, rows in _row_batches(config):
+        await conn.execute(sql, rows)
+        inserted[name] += len(rows)
+    return inserted
 
-    for start in range(0, users, batch_size):
-        rows = [
-            {
-                "id": low + i,
-                "username": f"{USERNAME_PREFIX}{seed}_{i}",
-                "email": f"{USERNAME_PREFIX}{seed}_{i}@synthetic.local",
-                "password_hash": "synthetic-only",
-                "display_name": f"{PRODUCT_NAME_PREFIX} 用户 {i}",
-                "status": "active",
-            }
-            for i in range(start, min(start + batch_size, users))
-        ]
-        await conn.execute(_INSERT_USERS, rows)
-        inserted["users"] += len(rows)
 
-    for start in range(0, products, batch_size):
-        rows = []
-        for i in range(start, min(start + batch_size, products)):
-            min_premium = None if i % 20 == 0 else 100 + (i * 37) % 9000
-            rows.append(
-                {
-                    "id": low + i,
-                    "name": f"{PRODUCT_NAME_PREFIX} 产品 {i}",
-                    "clause_name": f"{PRODUCT_NAME_PREFIX} 条款 {i}.pdf",
-                    "category": CATEGORIES[i % len(CATEGORIES)],
-                    "insurer": f"{PRODUCT_NAME_PREFIX} 保险公司",
-                    "description": "[SYNTH] 性能验证合成产品",
-                    "min_premium": min_premium,
-                    "max_premium": None if min_premium is None else min_premium + 500,
-                    # 混入停售产品，验证部分索引只覆盖在售行
-                    "status": "inactive" if i % 10 == 0 else "active",
-                }
-            )
-        await conn.execute(_INSERT_PRODUCTS, rows)
-        inserted["products"] += len(rows)
-
-    if users == 0 and claims > 0:
-        raise ValueError("claims > 0 时 users 必须大于 0（claims.user_id 有外键约束）")
-
-    for start in range(0, claims, batch_size):
-        rows = []
-        for i in range(start, min(start + batch_size, claims)):
-            # 按插入顺序递减时间，贴合真实理赔按时间追加的物理分布，便于索引顺序扫描
-            submitted_at = _BASE_SUBMITTED_AT - timedelta(minutes=i)
-            rows.append(
-                {
-                    "id": uuid5(_CLAIM_NAMESPACE, f"{seed}:{i}"),
-                    "user_id": low + (i % users),
-                    "product_id": low + (i % products) if products else None,
-                    "claim_number": f"{CLAIM_NUMBER_PREFIX}-{seed}-{i}",
-                    "claim_type": CATEGORIES[i % len(CATEGORIES)],
-                    "amount": 500 + (i * 13) % 9500,
-                    "description": "[SYNTH] 性能验证合成理赔",
-                    "status": CLAIM_STATUSES[i % len(CLAIM_STATUSES)],
-                    "submitted_at": submitted_at,
-                    "updated_at": submitted_at + timedelta(days=1),
-                }
-            )
-        await conn.execute(_INSERT_CLAIMS, rows)
-        inserted["claims"] += len(rows)
-
+async def generate_synthetic_data_batched(
+    engine: AsyncEngine, config: SyntheticDataConfig
+) -> dict[str, int]:
+    """每批独立事务提交，避免 20 万行单事务长时间占锁。"""
+    inserted = {"users": 0, "products": 0, "claims": 0}
+    for name, sql, rows in _row_batches(config):
+        async with engine.begin() as conn:
+            await conn.execute(sql, rows)
+        inserted[name] += len(rows)
     return inserted
 
 
@@ -171,21 +200,20 @@ async def analyze_tables(conn: AsyncConnection) -> None:
 
 
 async def _run(args: argparse.Namespace) -> None:
-    engine = create_async_engine(_asyncpg_dsn(args.dsn or _default_dsn()), pool_size=2)
+    engine = create_async_engine(args.dsn or _default_dsn(), pool_size=2)
     try:
-        async with engine.begin() as conn:
-            if args.cleanup:
+        if args.cleanup:
+            async with engine.begin() as conn:
                 result = await cleanup_synthetic_data(conn, seed=args.seed)
-            else:
-                result = await generate_synthetic_data(
-                    conn,
-                    users=args.users,
-                    products=args.products,
-                    claims=args.claims,
-                    seed=args.seed,
-                    batch_size=args.batch_size,
-                )
-        if not args.cleanup:
+        else:
+            config = SyntheticDataConfig(
+                users=args.users,
+                products=args.products,
+                claims=args.claims,
+                seed=args.seed,
+                batch_size=args.batch_size,
+            )
+            result = await generate_synthetic_data_batched(engine, config)
             async with engine.connect() as conn:
                 await analyze_tables(conn)
         print(result)
@@ -195,7 +223,7 @@ async def _run(args: argparse.Namespace) -> None:
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="生成或清理隔离的合成压测数据")
-    parser.add_argument("--dsn", default=None, help="目标库 DSN，默认取 settings.db.url + DB_NAME")
+    parser.add_argument("--dsn", default=None, help="目标库 DSN，默认取 settings.db.url")
     parser.add_argument("--users", type=int, default=2000)
     parser.add_argument("--products", type=int, default=10000)
     parser.add_argument("--claims", type=int, default=200000)

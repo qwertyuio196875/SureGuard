@@ -26,6 +26,7 @@ from app.modules.claims.repository import ClaimRepository
 from app.modules.product.repository import ProductRepository
 from scripts.generate_synthetic_data import (
     SYNTH_ID_START,
+    SyntheticDataConfig,
     _CLAIM_NAMESPACE,
     analyze_tables,
     generate_synthetic_data,
@@ -107,7 +108,9 @@ async def _generate(async_url: str, users: int, products: int, claims: int, low_
     engine = create_async_engine(async_url, pool_size=2)
     try:
         async with engine.begin() as conn:
-            await generate_synthetic_data(conn, users=users, products=products, claims=claims, batch_size=5000)
+            await generate_synthetic_data(
+                conn, SyntheticDataConfig(users=users, products=products, claims=claims, batch_size=5000)
+            )
             await conn.execute(
                 sa.text(
                     "INSERT INTO users (id, username, email, password_hash, display_name, status) "

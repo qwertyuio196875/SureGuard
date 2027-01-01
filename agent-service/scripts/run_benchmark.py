@@ -26,6 +26,7 @@ if str(_SERVICE_DIR) not in sys.path:
     sys.path.insert(0, str(_SERVICE_DIR))
 
 from scripts.benchmark_utils import (  # noqa: E402
+    LocustLoad,
     build_cache_status,
     build_locust_command,
     build_uvicorn_command,
@@ -436,9 +437,7 @@ def main(argv: list[str] | None = None) -> int:
             cmd = build_locust_command(
                 locustfile=_SERVICE_DIR / "scripts" / "locustfile.py",
                 host=base_url,
-                users=args.users,
-                spawn_rate=args.spawn_rate,
-                run_time=args.run_time,
+                load=LocustLoad(args.users, args.spawn_rate, args.run_time),
                 csv_prefix=csv_prefix,
             )
             locust_env = _no_proxy_env(extra_proxy=True)

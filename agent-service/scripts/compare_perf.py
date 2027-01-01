@@ -25,13 +25,13 @@ class InputError(ValueError):
     """预期内的输入错误，由 CLI 转换为退出码 2 与中文提示。"""
 
 
-def _require(mapping: dict, key: str, path: str):
+def _require(mapping: dict[str, object], key: str, path: str) -> object:
     if key not in mapping:
         raise InputError(f"{path} 缺少必需字段：{key}")
     return mapping[key]
 
 
-def _number(value, label: str) -> float:
+def _number(value: object, label: str) -> float:
     if isinstance(value, bool) or not isinstance(value, (int, float)):
         raise InputError(f"{label} 类型错误：需为非负数值，实际为 {value!r}")
     number = float(value)
@@ -40,13 +40,13 @@ def _number(value, label: str) -> float:
     return number
 
 
-def _validate_dict(value, label: str) -> dict:
+def _validate_dict(value: object, label: str) -> dict[str, object]:
     if not isinstance(value, dict):
         raise InputError(f"{label} 格式错误：应为 JSON 对象")
     return value
 
 
-def _validate_tolerance(tolerance: dict) -> dict:
+def _validate_tolerance(tolerance: object) -> dict[str, float]:
     _validate_dict(tolerance, "容差 tolerance")
     return {
         key: _number(_require(tolerance, key, "tolerance"), f"tolerance.{key}")
@@ -54,7 +54,7 @@ def _validate_tolerance(tolerance: dict) -> dict:
     }
 
 
-def _validate_metrics(item, label: str, *, endpoint: bool) -> dict:
+def _validate_metrics(item: object, label: str, *, endpoint: bool) -> dict[str, float]:
     block = _validate_dict(item, label)
     result: dict[str, float] = {}
     for metric in CHECK_METRICS:
@@ -68,7 +68,7 @@ def _validate_metrics(item, label: str, *, endpoint: bool) -> dict:
     return result
 
 
-def _validate_baseline(baseline) -> tuple[dict, dict[str, dict], dict]:
+def _validate_baseline(baseline: object) -> tuple[dict[str, float], dict[str, dict[str, float]], dict[str, float]]:
     root = _validate_dict(baseline, "基线文件")
     metrics = _validate_dict(_require(root, "metrics", "基线文件"), "基线 metrics")
     overall = _validate_metrics(
@@ -85,7 +85,7 @@ def _validate_baseline(baseline) -> tuple[dict, dict[str, dict], dict]:
     return overall, endpoints, tolerance
 
 
-def _validate_current(current, expected_names: list[str]) -> tuple[dict, dict[str, dict]]:
+def _validate_current(current: object, expected_names: list[str]) -> tuple[dict[str, float], dict[str, dict[str, float]]]:
     root = _validate_dict(current, "当前结果文件")
     overall = _validate_metrics(root, "当前结果 overall", endpoint=False)
     raw_endpoints = _require(root, "endpoints", "当前结果文件")

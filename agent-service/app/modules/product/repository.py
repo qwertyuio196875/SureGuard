@@ -44,6 +44,7 @@ class ProductRepository:
             return []
 
         # 一次查询用窗口函数给每个险种按原价升序、同价按 id 升序编号，再截取前 N 条
+        # 实施调整：选用等价 row_number() 单 SQL 替代 VALUES+LATERAL，外部顺序/去重/条数语义一致
         ranked = (
             select(
                 Product,

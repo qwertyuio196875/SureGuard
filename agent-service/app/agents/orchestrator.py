@@ -1,4 +1,5 @@
 import re
+from collections.abc import Sequence
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -14,6 +15,7 @@ from .intent_router import router
 from .chitchat import init_chitchat_agent
 from .insurance_advisor import init_insurance_advisor
 from app.core.logging import get_logger
+from app.modules.claims.models import Claim
 from app.modules.claims.repository import ClaimRepository
 from app.modules.handoff.repository import HandoffTicketRepository
 
@@ -128,6 +130,14 @@ async def claim_node(
             "trace_actions": [action],
         }
 
+    return {
+        "messages": [AIMessage(_format_claims_message(claims))],
+        "trace_actions": [action],
+    }
+
+
+def _format_claims_message(claims: Sequence[Claim]) -> str:
+    """把本人理赔记录渲染为按提交时间从新到旧的中文列表。"""
     lines = [f"已查到你的 {len(claims)} 笔理赔申请，按提交时间从新到旧："]
     for index, claim in enumerate(claims, start=1):
         amount = f"{claim.amount:.2f} 元" if claim.amount is not None else "暂未录入"
@@ -140,10 +150,7 @@ async def claim_node(
             f"更新时间：{claim.updated_at:%Y-%m-%d %H:%M}"
         )
     lines.append("以上仅限本人名下的理赔记录，他人案件需由本人登录后查询。")
-    return {
-        "messages": [AIMessage("\n".join(lines))],
-        "trace_actions": [action],
-    }
+    return "\n".join(lines)
 
 # 1.4.闲聊节点
 # def chitchat_node(state: InsuranceAgentState):

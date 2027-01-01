@@ -109,6 +109,7 @@ Status: ready-for-agent
 ### 数据库查询、索引与迁移（product、claims 模块与数据库基础设施）
 
 - 候选产品查询改为单条 SQL：通过把请求险种列表作为 `VALUES` 数据源并与在售产品做横向关联，每个险种在数据库内筛选、按“起保费升序且空值最后、同 id 升序”排序并限制指定条数，再按请求险种的首次出现顺序返回；重复险种去重并保持首次出现顺序。筛选条件保持原语义：仅在售产品、`min_premium` 严格小于传入的保费上限（传入时）、每个险种最多返回指定条数。
+  - 实施调整说明：最终采用等价的 `row_number()` 窗口函数单 SQL 替代 `VALUES`+LATERAL 写法，外部行为（按请求险种首次出现顺序返回、去重、每险种条数上限、排序）完全一致；等价性证据见 `agent-service/tests/test_candidates_query.py`（9 条查询矩阵）、`agent-service/tests/test_candidates_api.py`（HTTP 参数矩阵）与 `benchmarks/results/query-index/explain-after.json` 的实测计划。
 - 新增索引（通过 Alembic 版本迁移）：
   - 理赔记录新增复合索引 `idx_claims_user_submitted (user_id, submitted_at DESC, id ASC)`，覆盖“按用户查、按提交时间倒序、同时间按 id 升序”的查询；由于最左前缀已覆盖仅按 `user_id` 的查询，同一迁移删除旧的单列索引 `idx_claims_user`。
   - 产品新增部分索引 `idx_products_active_candidates (category, min_premium ASC NULLS LAST, id ASC) WHERE status = 'active'`，服务候选产品查询的筛选与排序；现有产品单列索引暂时保留，不在本次迁移中删除。

@@ -9,6 +9,7 @@ from scripts.generate_synthetic_data import (
     CLAIM_STATUSES,
     PRODUCT_NAME_PREFIX,
     SYNTH_ID_START,
+    SyntheticDataConfig,
     cleanup_synthetic_data,
     generate_synthetic_data,
 )
@@ -18,37 +19,30 @@ async def _count(db_session, table: str) -> int:
     return (await db_session.execute(text(f"SELECT count(*) FROM {table}"))).scalar_one()
 
 
-async def test_generate_and_cleanup_synthetic_data(db_session):
-    base_products = await _count(db_session, "products")
-    base_users = await _count(db_session, "users")
-    base_claims = await _count(db_session, "claims")
+async def _distinct(db_session, sql: str) -> set:
+    return set((await db_session.execute(text(sql))).scalars())
 
-    inserted = await generate_synthetic_data(
-        db_session.bind, users=20, products=200, claims=1000, seed=0, batch_size=50
-    )
-    assert inserted == {"users": 20, "products": 200, "claims": 1000}
-    assert await _count(db_session, "users") == base_users + 20
-    assert await _count(db_session, "products") == base_products + 200
-    assert await _count(db_session, "claims") == base_claims + 1000
 
-    categories = set(
-        (await db_session.execute(text("SELECT DISTINCT category FROM products WHERE id >= :low"), {"low": SYNTH_ID_START})).scalars()
+async def _assert_distribution(db_session) -> None:
+    categories = await _distinct(
+        db_session, f"SELECT DISTINCT category FROM products WHERE id >= {SYNTH_ID_START}"
     )
-    statuses = set(
-        (await db_session.execute(text("SELECT DISTINCT status FROM products WHERE id >= :low"), {"low": SYNTH_ID_START})).scalars()
+    statuses = await _distinct(
+        db_session, f"SELECT DISTINCT status FROM products WHERE id >= {SYNTH_ID_START}"
     )
-    claim_types = set(
-        (await db_session.execute(text("SELECT DISTINCT claim_type FROM claims WHERE claim_number LIKE 'SYNTH-%'"))).scalars()
+    claim_types = await _distinct(
+        db_session, "SELECT DISTINCT claim_type FROM claims WHERE claim_number LIKE 'SYNTH-%'"
     )
-    claim_statuses = set(
-        (await db_session.execute(text("SELECT DISTINCT status FROM claims WHERE claim_number LIKE 'SYNTH-%'"))).scalars()
+    claim_statuses = await _distinct(
+        db_session, "SELECT DISTINCT status FROM claims WHERE claim_number LIKE 'SYNTH-%'"
     )
     assert categories == set(CATEGORIES)
     assert statuses == {"active", "inactive"}
     assert claim_types == set(CATEGORIES)
     assert claim_statuses == set(CLAIM_STATUSES)
 
-    # 外键均指向合成段，不触碰种子主键
+
+async def _assert_fk_isolation(db_session) -> None:
     fk_violations = (
         await db_session.execute(
             text(
@@ -62,14 +56,26 @@ async def test_generate_and_cleanup_synthetic_data(db_session):
     ).scalar_one()
     assert fk_violations == 0
 
+
+async def _assert_counts(db_session, users: int, products: int, claims: int) -> None:
+    assert await _count(db_session, "users") == users
+    assert await _count(db_session, "products") == products
+    assert await _count(db_session, "claims") == claims
+
+
+async def test_generate_and_cleanup_synthetic_data(db_session):
+    base = (await _count(db_session, "users"), await _count(db_session, "products"), await _count(db_session, "claims"))
+    config = SyntheticDataConfig(users=20, products=200, claims=1000, seed=0, batch_size=50)
+    inserted = await generate_synthetic_data(db_session.bind, config)
+    assert inserted == {"users": 20, "products": 200, "claims": 1000}
+    await _assert_counts(db_session, base[0] + 20, base[1] + 200, base[2] + 1000)
+    await _assert_distribution(db_session)
+    await _assert_fk_isolation(db_session)
+
     deleted = await cleanup_synthetic_data(db_session.bind, seed=0)
     assert deleted == inserted
-    assert await _count(db_session, "users") == base_users
-    assert await _count(db_session, "products") == base_products
-    assert await _count(db_session, "claims") == base_claims
-    leftover = (
-        await db_session.execute(
-            text(f"SELECT count(*) FROM products WHERE name LIKE '{PRODUCT_NAME_PREFIX}%'")
-        )
-    ).scalar_one()
-    assert leftover == 0
+    await _assert_counts(db_session, *base)
+    leftover = await _distinct(
+        db_session, f"SELECT id FROM products WHERE name LIKE '{PRODUCT_NAME_PREFIX}%'"
+    )
+    assert leftover == set()
