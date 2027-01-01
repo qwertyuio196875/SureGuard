@@ -1,5 +1,8 @@
 """合成数据小规模生成与清理测试（在 db_session 外层事务内回滚，不污染种子数据）。"""
+import pytest
 from sqlalchemy import text
+
+pytestmark = pytest.mark.integration
 
 from scripts.generate_synthetic_data import (
     CATEGORIES,

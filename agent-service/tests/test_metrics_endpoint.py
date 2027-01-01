@@ -3,6 +3,8 @@ import asyncio
 
 import pytest
 
+pytestmark = pytest.mark.integration
+
 from app.core.config import settings
 from app.infra.database import engine
 from app.main import app

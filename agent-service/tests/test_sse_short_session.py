@@ -4,6 +4,8 @@ import uuid
 
 import pytest
 from httpx import ASGITransport, AsyncClient
+
+pytestmark = pytest.mark.integration
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import delete, event, select, text
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker

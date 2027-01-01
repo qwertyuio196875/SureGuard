@@ -13,6 +13,8 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+pytestmark = pytest.mark.integration
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _AGENT_ROOT = _REPO_ROOT / "agent-service"
 _ALEMBIC_INI = _AGENT_ROOT / "alembic.ini"

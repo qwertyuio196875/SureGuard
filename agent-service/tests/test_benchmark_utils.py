@@ -4,6 +4,8 @@ from pathlib import Path
 
 import pytest
 
+pytestmark = pytest.mark.unit
+
 from scripts.benchmark_utils import (
     build_locust_command,
     parse_metrics,

@@ -1,5 +1,8 @@
 """SSE 并发核心函数的快速离线可重复验证（默认测试范围，秒级完成）。"""
+import pytest
 from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
+
+pytestmark = pytest.mark.integration
 
 from app.core.config import settings
 from app.infra.database import get_session, get_session_factory

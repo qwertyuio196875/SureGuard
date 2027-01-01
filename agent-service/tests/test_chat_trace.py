@@ -5,6 +5,8 @@ values 事件模拟 route 节点产出的 active_workflow，覆盖各意图路�
 """
 import pytest
 
+pytestmark = pytest.mark.integration
+
 from tests.conftest import TEST_USER_ID, parse_sse
 
 

@@ -7,7 +7,7 @@ on:
 
 jobs:
   test:
-    name: pytest (Testcontainers PostgreSQL 16)
+    name: pytest (Testcontainers PostgreSQL 16 + Redis 7)
     runs-on: ubuntu-latest
     defaults:
       run:
@@ -26,8 +26,8 @@ jobs:
       - name: Install dependencies
         run: uv sync --dev
 
-      # 测试开箱自举：conftest 用 Testcontainers 拉起 postgres:16，
-      # 再执行 alembic upgrade head 建表与灌种子数据（TEST_DATABASE_URL 指向已有库时同理）。
+      # 测试开箱自举：conftest 用 Testcontainers 拉起 postgres:16 与 redis:7-alpine，
+      # PG 执行 alembic upgrade head 建表与灌种子数据（TEST_DATABASE_URL / TEST_REDIS_URL 指向已有实例时同理）。
       # 模型调用全部由 FakeStreamAgent / monkeypatch 顶掉，不需要任何 API Key 或 Secret。
       # GitHub 托管 runner 自带 Docker，可直接运行；本地无 Docker 时设 TEST_DATABASE_URL 指向已有库。
       - name: Run tests
