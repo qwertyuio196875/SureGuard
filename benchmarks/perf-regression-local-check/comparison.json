@@ -1,0 +1,299 @@
+{
+  "passed": true,
+  "tolerance": {
+    "latency_rel_tolerance": 0.7,
+    "latency_abs_ms_floor": 4.0,
+    "error_rate_abs_tolerance": 0.01
+  },
+  "checks": [
+    {
+      "scenario": "overall",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "overall",
+      "metric": "p50_ms",
+      "baseline": 5.0,
+      "current": 5.0,
+      "limit": 9.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "overall",
+      "metric": "p95_ms",
+      "baseline": 12.0,
+      "current": 11.0,
+      "limit": 20.4,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "overall",
+      "metric": "p99_ms",
+      "baseline": 16.0,
+      "current": 16.0,
+      "limit": 27.2,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "DELETE /api/v1/chat-threads/{id}",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "DELETE /api/v1/chat-threads/{id}",
+      "metric": "p50_ms",
+      "baseline": 10.0,
+      "current": 9.0,
+      "limit": 17.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "DELETE /api/v1/chat-threads/{id}",
+      "metric": "p95_ms",
+      "baseline": 14.0,
+      "current": 13.0,
+      "limit": 23.8,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "DELETE /api/v1/chat-threads/{id}",
+      "metric": "p99_ms",
+      "baseline": 19.0,
+      "current": 15.0,
+      "limit": 32.3,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/chat-threads",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/chat-threads",
+      "metric": "p50_ms",
+      "baseline": 4.0,
+      "current": 4.0,
+      "limit": 8.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/chat-threads",
+      "metric": "p95_ms",
+      "baseline": 9.0,
+      "current": 9.0,
+      "limit": 15.299999999999999,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/chat-threads",
+      "metric": "p99_ms",
+      "baseline": 13.0,
+      "current": 14.0,
+      "limit": 22.099999999999998,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products",
+      "metric": "p50_ms",
+      "baseline": 3.0,
+      "current": 3.0,
+      "limit": 7.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products",
+      "metric": "p95_ms",
+      "baseline": 7.0,
+      "current": 7.0,
+      "limit": 11.9,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products",
+      "metric": "p99_ms",
+      "baseline": 13.0,
+      "current": 9.0,
+      "limit": 22.099999999999998,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products/candidates",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products/candidates",
+      "metric": "p50_ms",
+      "baseline": 7.0,
+      "current": 7.0,
+      "limit": 11.9,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products/candidates",
+      "metric": "p95_ms",
+      "baseline": 12.0,
+      "current": 11.0,
+      "limit": 20.4,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products/candidates",
+      "metric": "p99_ms",
+      "baseline": 19.0,
+      "current": 22.0,
+      "limit": 32.3,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products?category=...",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products?category=...",
+      "metric": "p50_ms",
+      "baseline": 3.0,
+      "current": 3.0,
+      "limit": 7.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products?category=...",
+      "metric": "p95_ms",
+      "baseline": 6.0,
+      "current": 7.0,
+      "limit": 10.2,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "GET /api/v1/products?category=...",
+      "metric": "p99_ms",
+      "baseline": 11.0,
+      "current": 18.0,
+      "limit": 18.7,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "PATCH /api/v1/chat-threads/{id}",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "PATCH /api/v1/chat-threads/{id}",
+      "metric": "p50_ms",
+      "baseline": 10.0,
+      "current": 10.0,
+      "limit": 17.0,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "PATCH /api/v1/chat-threads/{id}",
+      "metric": "p95_ms",
+      "baseline": 14.0,
+      "current": 14.0,
+      "limit": 23.8,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "PATCH /api/v1/chat-threads/{id}",
+      "metric": "p99_ms",
+      "baseline": 16.0,
+      "current": 24.0,
+      "limit": 27.2,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "POST /api/v1/chat-threads",
+      "metric": "error_rate",
+      "baseline": 0.0,
+      "current": 0.0,
+      "limit": 0.01,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "POST /api/v1/chat-threads",
+      "metric": "p50_ms",
+      "baseline": 9.0,
+      "current": 10.0,
+      "limit": 15.299999999999999,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "POST /api/v1/chat-threads",
+      "metric": "p95_ms",
+      "baseline": 15.0,
+      "current": 14.0,
+      "limit": 25.5,
+      "excess": 0.0,
+      "status": "PASS"
+    },
+    {
+      "scenario": "POST /api/v1/chat-threads",
+      "metric": "p99_ms",
+      "baseline": 20.0,
+      "current": 25.0,
+      "limit": 34.0,
+      "excess": 0.0,
+      "status": "PASS"
+    }
+  ],
+  "violations": []
+}
