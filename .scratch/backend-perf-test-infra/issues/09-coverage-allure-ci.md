@@ -4,7 +4,7 @@
 
 **Blocked by:** 08（测试分层、数据工厂与 Testcontainers Redis）
 
-**Status:** ready-for-agent
+**Status:** claimed
 
 - [ ] 先测量当前功能测试的实际覆盖率，再把覆盖率门禁设在略低于实测基线的位置；门禁低于阈值时 CI 返回失败，配置中保留阈值来源说明。
 - [ ] CI 的 PR 流程运行排除 perf 标记的功能测试，自动启动所需 PostgreSQL 与 Redis 容器，并上传覆盖率报告与 Allure 测试结果作为构建产物。
