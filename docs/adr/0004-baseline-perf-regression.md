@@ -15,7 +15,7 @@
    - 错误率上限 = `基线 + 0.01`（0–1 比率，即 1 个百分点；基线为 0 时相对容差无意义）；
    - 对每个场景（overall + 7 个端点）的 `error_rate`、`p50_ms`、`p95_ms`、`p99_ms` 逐项判定，共 32 项；RPS 仅作参考，不单独判失败。
 3. **比较脚本与退出码**：`agent-service/scripts/compare_perf.py`（仅标准库，纯函数 `compare_performance(baseline, current)`）支持 `--baseline`、`--current`（`locust_summary.json` 或结果目录）、`--json-out`、`--md-out`；退出码 `0` 通过 / `1` 回归超限（输出场景、指标、基线、实测、上限、超出幅度）/ `2` 输入缺失、JSON 损坏或必需字段缺失（stderr 中文原因）。
-4. **不阻塞 PR**：`.github/workflows/perf.yml` 仅由 `workflow_dispatch` 与 `schedule`（cron `17 3 * * *`，UTC 每日 03:17）触发，不在 `pull_request` / `push` 触发；job `perf-regression` 在 `ubuntu-latest` 上起 PG16 + Redis7，跑 `run_benchmark.py --tag perf-ci --cache-enabled --users 30 --spawn-rate 10 --run-time 45s` 与 `compare_perf.py` 比对 `../benchmarks/perf-baseline.json`，追加 `$GITHUB_STEP_SUMMARY`，比较步骤设 `continue-on-error: true`，并通过 `if: always()` 上传 `benchmarks/results/perf-ci/`（含比较 JSON/MD）。PR 的功能质量门禁由 `.github/workflows/ci.yml` 的 `functional-quality` 独立承担。
+4. **不阻塞 PR**：`.github/workflows/perf.yml` 仅由 `workflow_dispatch` 与 `schedule`（cron `17 3 * * *`，UTC 每日 03:17）触发，不在 `pull_request` / `push` 触发；job `perf-regression` 在 `ubuntu-latest` 上起 PG16 + Redis7，跑 `run_benchmark.py --tag perf-ci --cache-enabled --users 30 --spawn-rate 10 --run-time 45s` 与 `compare_perf.py` 比对 `../benchmarks/perf-baseline.json`，追加 `$GITHUB_STEP_SUMMARY`。比较步骤不设 `continue-on-error`，手动/定时任务发现回归时 job 以失败退出（但不阻塞 PR）；追加 `$GITHUB_STEP_SUMMARY` 与上传 `benchmarks/results/perf-ci/`（含比较 JSON/MD）步骤使用 `if: always()` 保证失败时也留存报告。PR 的功能质量门禁由 `.github/workflows/ci.yml` 的 `functional-quality` 独立承担。
 
 ## 原因（含备选方案权衡）
 

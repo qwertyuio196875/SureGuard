@@ -42,7 +42,7 @@ $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY="http://127.0.0.1:7890
 
 ```powershell
 # 优化后代码、关闭缓存（缓存归因对照组）
-& E:\SureGuard\agent-service\.venv\Scripts\python.exe scripts\run_benchmark.py --tag after_cache_off --cache-enabled:$false
+& E:\SureGuard\agent-service\.venv\Scripts\python.exe scripts\run_benchmark.py --tag after_cache_off --no-cache-enabled
 
 # 优化后代码、开启 Redis 缓存（最终基线，工单 10 依据）
 & E:\SureGuard\agent-service\.venv\Scripts\python.exe scripts\run_benchmark.py --tag after --cache-enabled
@@ -120,6 +120,8 @@ $env:HTTP_PROXY="http://127.0.0.1:7890"; $env:HTTPS_PROXY="http://127.0.0.1:7890
 ## 5. 索引与 SQL 对比（工单 06 证据）
 
 来源：`benchmarks/results/query-index/report.md`、`benchmarks/results/query-index/explain-before.json`、`benchmarks/results/query-index/explain-after.json`、`agent-service/tests/test_candidates_query.py`；复现命令 `python -m scripts.benchmark_indexes`。
+
+> 元数据勘误：`explain-before.json` 的 `meta.indexes_before` 已按升级前真实 `pg_indexes` 口径修正（含旧 `idx_claims_user`，不含两个新索引），采集脚本顺序亦同步修正；已实测的 EXPLAIN 计划与耗时数字未变。
 
 ### 候选产品查询（单 SQL + 部分索引）
 

@@ -19,17 +19,35 @@ import sys
 import time
 from typing import Any, Callable
 
+import httpx
+
 _SCRIPTS_DIR = Path(__file__).resolve().parent
 if str(_SCRIPTS_DIR.parent) not in sys.path:
     sys.path.insert(0, str(_SCRIPTS_DIR.parent))
 
+from app.core.logging import get_logger  # noqa: E402
 from scripts.benchmark_utils import parse_metrics  # noqa: E402
 
+logger = get_logger(__name__)
 DEFAULT_USER_ID = 910_000_002
 
 
 class RequestTimeoutError(Exception):
     """请求级超时（区别于数据库连接池获取超时）。"""
+
+
+@dataclass
+class SSEProbeConfig:
+    """SSE 长流并发探针的池/流参数组，避免长参数列表。"""
+
+    concurrency: int = 16
+    user_id: int = DEFAULT_USER_ID
+    chunk_delay_seconds: float = 0.25
+    chunk_count: int = 8
+    request_timeout_seconds: float = 8.0
+    metrics_interval_seconds: float = 0.01
+    max_overflow: int | None = None
+    pool_timeout_seconds: float | None = None
 
 
 @dataclass
@@ -52,6 +70,7 @@ class SSEProbeResult:
     peak_active_sse_streams: float = 0.0
     engine_pool_size: int = 0
     metrics_samples: int = 0
+    metrics_sample_errors: int = 0
     elapsed_seconds: float = 0.0
 
     @property
@@ -155,137 +174,188 @@ async def _cleanup_threads(session_factory: Callable[[], Any], thread_ids: list[
         await session.commit()
 
 
+@dataclass
+class _MetricsSampler:
+    """后台定时采样 /metrics 的连接池与活跃流峰值，显式统计采样失败。"""
+
+    transport: Any
+    interval_seconds: float
+    stop_event: asyncio.Event
+    peaks: dict[str, float] = field(
+        default_factory=lambda: {
+            "db_pool_checked_out_connections": 0.0,
+            "db_pool_overflow": 0.0,
+            "active_sse_streams": 0.0,
+        }
+    )
+    samples: int = 0
+    errors: int = 0
+
+    async def run(self) -> None:
+        async with httpx.AsyncClient(
+            transport=self.transport, base_url="http://testserver"
+        ) as metrics_client:
+            while not self.stop_event.is_set():
+                try:
+                    response = await metrics_client.get("/metrics")
+                    values = parse_metrics(response.text)
+                    for key in self.peaks:
+                        if key in values:
+                            self.peaks[key] = max(self.peaks[key], values[key])
+                    self.samples += 1
+                except (httpx.HTTPError, OSError, TimeoutError) as exc:
+                    self.errors += 1
+                    logger.warning("SSE 并发 /metrics 采样失败（累计 %d 次）: %s", self.errors, exc)
+                await asyncio.sleep(self.interval_seconds)
+
+
+async def _one_stream(
+    client: httpx.AsyncClient, thread_id: str, user_id: int, timeout_seconds: float
+) -> tuple[bool, str | None, str | None]:
+    """发起一条慢速 SSE 流；返回 (是否完整, 错误分类, 叶子异常类型名)。"""
+    try:
+        try:
+            response = await asyncio.wait_for(
+                client.post(
+                    "/api/v1/chat",
+                    json={"thread_id": thread_id, "message": "压测慢流"},
+                    headers={"x-user-id": str(user_id)},
+                ),
+                timeout=timeout_seconds,
+            )
+        except TimeoutError as exc:
+            raise RequestTimeoutError("请求级超时") from exc
+        if response.status_code != 200 or not _has_done_event(response.text):
+            return False, "incomplete_sse", None
+        return True, None, None
+    except Exception as exc:
+        return False, _classify_error(exc), type(_leaf_exceptions(exc)[-1]).__name__
+
+
+def _install_overrides(
+    app: Any, session_factory: Callable[[], Any], get_session_dependency: Any
+) -> dict[Any, Any]:
+    """同时覆盖路由实际依赖的 get_session_factory 与兼容旧入口的 dependency。"""
+    from app.infra.database import get_session_factory
+
+    async def override_get_session():
+        async with session_factory() as session:
+            yield session
+
+    dependencies = [dep for dep in (get_session_dependency, get_session_factory) if dep is not None]
+    previous = {dep: app.dependency_overrides.get(dep) for dep in dependencies}
+    if get_session_dependency is not None:
+        app.dependency_overrides[get_session_dependency] = override_get_session
+    app.dependency_overrides[get_session_factory] = lambda: session_factory
+    return previous
+
+
+def _restore_overrides(app: Any, previous_agent: Any, previous: dict[Any, Any]) -> None:
+    for dep, old in previous.items():
+        if old is None:
+            app.dependency_overrides.pop(dep, None)
+        else:
+            app.dependency_overrides[dep] = old
+    if previous_agent is None:
+        if hasattr(app.state, "agent"):
+            del app.state.agent
+    else:
+        app.state.agent = previous_agent
+
+
+@dataclass
+class _ProbeStats:
+    """单次探针运行时的时间、池容量与超时快照。"""
+
+    started: float
+    pool_size: int
+    max_overflow: int
+    pool_timeout_seconds: float
+
+
+def _build_result(
+    config: SSEProbeConfig,
+    stats: _ProbeStats,
+    sampler: _MetricsSampler,
+    outcomes: list[tuple[bool, str | None, str | None]],
+) -> SSEProbeResult:
+    """汇总流结果与采样峰值，保留原有错误分类与完成/失败统计口径。"""
+    error_counter: Counter[str] = Counter()
+    type_counter: Counter[str] = Counter()
+    for _ok, kind, type_name in outcomes:
+        if kind:
+            error_counter[kind] += 1
+        if type_name:
+            type_counter[type_name] += 1
+    completed = sum(1 for ok, _, _ in outcomes if ok)
+    return SSEProbeResult(
+        concurrency=config.concurrency,
+        pool_size=stats.pool_size,
+        max_overflow=stats.max_overflow,
+        pool_timeout_seconds=stats.pool_timeout_seconds,
+        chunk_delay_seconds=config.chunk_delay_seconds,
+        chunk_count=config.chunk_count,
+        request_timeout_seconds=config.request_timeout_seconds,
+        completed=completed,
+        failed=config.concurrency - completed,
+        pool_timeout_failures=error_counter["pool_timeout"],
+        request_timeout_failures=error_counter["request_timeout"],
+        other_failures=error_counter["other"] + error_counter["incomplete_sse"],
+        error_types=dict(type_counter),
+        peak_db_pool_checked_out_connections=sampler.peaks["db_pool_checked_out_connections"],
+        peak_db_pool_overflow=sampler.peaks["db_pool_overflow"],
+        peak_active_sse_streams=sampler.peaks["active_sse_streams"],
+        engine_pool_size=stats.pool_size,
+        metrics_samples=sampler.samples,
+        metrics_sample_errors=sampler.errors,
+        elapsed_seconds=round(time.monotonic() - stats.started, 3),
+    )
+
+
 async def run_sse_concurrency(
     *,
     app: Any,
-    get_session_dependency: Any,
+    config: SSEProbeConfig,
     session_factory: Callable[[], Any],
     engine: Any,
-    concurrency: int = 16,
-    user_id: int = DEFAULT_USER_ID,
-    chunk_delay_seconds: float = 0.25,
-    chunk_count: int = 8,
-    request_timeout_seconds: float = 8.0,
-    metrics_interval_seconds: float = 0.01,
-    max_overflow: int | None = None,
-    pool_timeout_seconds: float | None = None,
+    get_session_dependency: Any = None,
 ) -> SSEProbeResult:
     """并发发起 N 条慢速 SSE 流，并后台采样 /metrics 的连接池与活跃流峰值。"""
     from httpx import ASGITransport, AsyncClient
 
     transport = ASGITransport(app=app)
     previous_agent = getattr(app.state, "agent", None)
-    previous_override = app.dependency_overrides.get(get_session_dependency)
-    app.state.agent = SlowFakeStreamAgent(chunk_delay_seconds, chunk_count)
-
-    async def override_get_session():
-        async with session_factory() as session:
-            yield session
-
-    app.dependency_overrides[get_session_dependency] = override_get_session
-
-    peaks = {
-        "db_pool_checked_out_connections": 0.0,
-        "db_pool_overflow": 0.0,
-        "active_sse_streams": 0.0,
-    }
-    samples = 0
-    stop_sampling = asyncio.Event()
-
-    async def sample_metrics():
-        nonlocal samples
-        async with AsyncClient(transport=transport, base_url="http://testserver") as metrics_client:
-            while not stop_sampling.is_set():
-                try:
-                    response = await metrics_client.get("/metrics")
-                    values = parse_metrics(response.text)
-                    for key in peaks:
-                        if key in values:
-                            peaks[key] = max(peaks[key], values[key])
-                    samples += 1
-                except Exception:
-                    pass
-                await asyncio.sleep(metrics_interval_seconds)
-
-    started = time.monotonic()
+    previous = _install_overrides(app, session_factory, get_session_dependency)
+    app.state.agent = SlowFakeStreamAgent(config.chunk_delay_seconds, config.chunk_count)
+    sampler = _MetricsSampler(transport, config.metrics_interval_seconds, asyncio.Event())
+    stats = _ProbeStats(
+        started=time.monotonic(),
+        pool_size=getattr(getattr(engine, "pool", None), "size", lambda: 0)(),
+        max_overflow=(
+            int(os.environ.get("DB_MAX_OVERFLOW", "0"))
+            if config.max_overflow is None else config.max_overflow
+        ),
+        pool_timeout_seconds=(
+            float(os.environ.get("DB_POOL_TIMEOUT", "2"))
+            if config.pool_timeout_seconds is None else config.pool_timeout_seconds
+        ),
+    )
     thread_ids: list[str] = []
-    error_counter: Counter[str] = Counter()
-    type_counter: Counter[str] = Counter()
-    pool_size = getattr(getattr(engine, "pool", None), "size", lambda: 0)()
-    actual_max_overflow = (
-        int(os.environ.get("DB_MAX_OVERFLOW", "0"))
-        if max_overflow is None else max_overflow
-    )
-    actual_pool_timeout = (
-        float(os.environ.get("DB_POOL_TIMEOUT", "2"))
-        if pool_timeout_seconds is None else pool_timeout_seconds
-    )
-
     try:
-        thread_ids = await _seed_threads(session_factory, user_id, concurrency)
-        sampler = asyncio.create_task(sample_metrics())
-
+        thread_ids = await _seed_threads(session_factory, config.user_id, config.concurrency)
+        sample_task = asyncio.create_task(sampler.run())
         async with AsyncClient(transport=transport, base_url="http://testserver") as client:
-            async def one_stream(thread_id: str):
-                try:
-                    try:
-                        response = await asyncio.wait_for(
-                            client.post(
-                                "/api/v1/chat",
-                                json={"thread_id": thread_id, "message": "压测慢流"},
-                                headers={"x-user-id": str(user_id)},
-                            ),
-                            timeout=request_timeout_seconds,
-                        )
-                    except TimeoutError as exc:
-                        raise RequestTimeoutError("请求级超时") from exc
-                    if response.status_code != 200 or not _has_done_event(response.text):
-                        error_counter["incomplete_sse"] += 1
-                        return False
-                    return True
-                except Exception as exc:
-                    error_counter[_classify_error(exc)] += 1
-                    type_counter[type(_leaf_exceptions(exc)[-1]).__name__] += 1
-                    return False
-
-            outcomes = await asyncio.gather(*(one_stream(tid) for tid in thread_ids))
-        stop_sampling.set()
-        await sampler
+            outcomes = await asyncio.gather(*(
+                _one_stream(client, tid, config.user_id, config.request_timeout_seconds)
+                for tid in thread_ids
+            ))
+        sampler.stop_event.set()
+        await sample_task
     finally:
-        stop_sampling.set()
-        app.dependency_overrides.pop(get_session_dependency, None)
-        if previous_override is not None:
-            app.dependency_overrides[get_session_dependency] = previous_override
-        if previous_agent is None:
-            if hasattr(app.state, "agent"):
-                del app.state.agent
-        else:
-            app.state.agent = previous_agent
+        sampler.stop_event.set()
+        _restore_overrides(app, previous_agent, previous)
         await _cleanup_threads(session_factory, thread_ids)
-
-    completed = sum(1 for ok in outcomes if ok)
-    failed = concurrency - completed
-    return SSEProbeResult(
-        concurrency=concurrency,
-        pool_size=pool_size,
-        max_overflow=actual_max_overflow,
-        pool_timeout_seconds=actual_pool_timeout,
-        chunk_delay_seconds=chunk_delay_seconds,
-        chunk_count=chunk_count,
-        request_timeout_seconds=request_timeout_seconds,
-        completed=completed,
-        failed=failed,
-        pool_timeout_failures=error_counter["pool_timeout"],
-        request_timeout_failures=error_counter["request_timeout"],
-        other_failures=error_counter["other"] + error_counter["incomplete_sse"],
-        error_types=dict(type_counter),
-        peak_db_pool_checked_out_connections=peaks["db_pool_checked_out_connections"],
-        peak_db_pool_overflow=peaks["db_pool_overflow"],
-        peak_active_sse_streams=peaks["active_sse_streams"],
-        engine_pool_size=pool_size,
-        metrics_samples=samples,
-        elapsed_seconds=round(time.monotonic() - started, 3),
-    )
+    return _build_result(config, stats, sampler, outcomes)
 
 
 def build_arg_parser() -> argparse.ArgumentParser:
@@ -313,19 +383,22 @@ def main(argv: list[str] | None = None) -> int:
     from app.infra.database import AsyncSessionFactory, engine, get_session
     from app.main import app
 
+    config = SSEProbeConfig(
+        concurrency=args.concurrency,
+        user_id=args.user_id,
+        chunk_delay_seconds=args.chunk_delay,
+        chunk_count=args.chunks,
+        request_timeout_seconds=args.request_timeout,
+        max_overflow=args.max_overflow,
+        pool_timeout_seconds=args.pool_timeout,
+    )
     result = asyncio.run(
         run_sse_concurrency(
             app=app,
+            config=config,
             get_session_dependency=get_session,
             session_factory=AsyncSessionFactory,
             engine=engine,
-            concurrency=args.concurrency,
-            user_id=args.user_id,
-            chunk_delay_seconds=args.chunk_delay,
-            chunk_count=args.chunks,
-            request_timeout_seconds=args.request_timeout,
-            max_overflow=args.max_overflow,
-            pool_timeout_seconds=args.pool_timeout,
         )
     )
     result_path = args.result or (

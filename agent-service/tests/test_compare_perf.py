@@ -263,7 +263,29 @@ def test_perf_workflow_is_manual_or_scheduled_only_and_uploads_always():
     assert "schedule" in triggers
     assert "pull_request" not in triggers
     assert "push" not in triggers
-    steps = workflow["jobs"]["perf-regression"]["steps"]
+    job = workflow["jobs"]["perf-regression"]
+    assert job.get("timeout-minutes") == 20
+    steps = job["steps"]
     uploads = [step for step in steps if "upload-artifact" in step.get("uses", "")]
     assert uploads
     assert all(step.get("if") == "always()" for step in uploads)
+    assert all(not step.get("continue-on-error") for step in steps)
+    summary = [step for step in steps if "GITHUB_STEP_SUMMARY" in step.get("run", "")]
+    assert summary and all(step.get("if", "").startswith("always()") for step in summary)
+
+
+def test_ci_workflow_generates_and_uploads_allure_html():
+    ci_path = REPO_ROOT / ".github" / "workflows" / "ci.yml"
+    workflow = yaml.safe_load(ci_path.read_text(encoding="utf-8"))
+    job = workflow["jobs"]["functional-quality"]
+    assert job.get("timeout-minutes") == 15
+    steps = job["steps"]
+    generate = [step for step in steps if step.get("name") == "Generate Allure report"]
+    assert generate and generate[0].get("if") == "always()"
+    assert "allure generate allure-results --clean -o allure-report" in generate[0]["run"]
+    html_upload = [step for step in steps if step.get("name") == "Upload Allure HTML report"]
+    assert html_upload and html_upload[0].get("if") == "always()"
+    assert html_upload[0]["with"]["name"] == "allure-report"
+    assert "agent-service/allure-report/" in html_upload[0]["with"]["path"]
+    raw_upload = [step for step in steps if step.get("name") == "Upload Allure results"]
+    assert raw_upload and raw_upload[0]["with"]["name"] == "allure-results"

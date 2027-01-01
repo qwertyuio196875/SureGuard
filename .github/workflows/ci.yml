@@ -14,6 +14,7 @@ jobs:
   functional-quality:
     name: pytest (functional + coverage + Allure)
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     defaults:
       run:
         working-directory: agent-service
@@ -55,4 +56,25 @@ jobs:
         with:
           name: allure-results
           path: agent-service/allure-results/
+          if-no-files-found: warn
+
+      - name: Generate Allure report
+        if: always()
+        run: |
+          if ! command -v allure >/dev/null 2>&1; then
+            curl -fsSL --noproxy '*' -o /tmp/allure-2.46.2.tgz \
+              https://github.com/allure-framework/allure2/releases/download/2.46.2/allure-2.46.2.tgz
+            sudo tar -xzf /tmp/allure-2.46.2.tgz -C /opt
+            sudo ln -sfn /opt/allure-2.46.2/bin/allure /usr/local/bin/allure
+          fi
+          if [ -d allure-results ]; then
+            allure generate allure-results --clean -o allure-report
+          fi
+
+      - name: Upload Allure HTML report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: allure-report
+          path: agent-service/allure-report/
           if-no-files-found: warn

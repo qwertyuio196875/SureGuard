@@ -47,6 +47,7 @@
       "idx_premium_quotes_user": "CREATE INDEX idx_premium_quotes_user ON public.premium_quotes USING btree (user_id)",
       "idx_orders_user": "CREATE INDEX idx_orders_user ON public.orders USING btree (user_id)",
       "idx_orders_idempotency": "CREATE INDEX idx_orders_idempotency ON public.orders USING btree (idempotency_key)",
+      "idx_claims_user": "CREATE INDEX idx_claims_user ON public.claims USING btree (user_id)",
       "product_pricing_schemas_pkey": "CREATE UNIQUE INDEX product_pricing_schemas_pkey ON public.product_pricing_schemas USING btree (id)",
       "uk_product_pricing_schema_version": "CREATE UNIQUE INDEX uk_product_pricing_schema_version ON public.product_pricing_schemas USING btree (product_id, scenario, schema_version)",
       "insurer_api_adapters_pkey": "CREATE UNIQUE INDEX insurer_api_adapters_pkey ON public.insurer_api_adapters USING btree (id)",
@@ -71,9 +72,7 @@
       "idx_parent_chunks_product": "CREATE INDEX idx_parent_chunks_product ON public.parent_chunks USING btree (product_id)",
       "handoff_tickets_pkey": "CREATE UNIQUE INDEX handoff_tickets_pkey ON public.handoff_tickets USING btree (id)",
       "handoff_tickets_ticket_no_key": "CREATE UNIQUE INDEX handoff_tickets_ticket_no_key ON public.handoff_tickets USING btree (ticket_no)",
-      "idx_handoff_tickets_user": "CREATE INDEX idx_handoff_tickets_user ON public.handoff_tickets USING btree (user_id)",
-      "idx_claims_user_submitted": "CREATE INDEX idx_claims_user_submitted ON public.claims USING btree (user_id, submitted_at DESC, id)",
-      "idx_products_active_candidates": "CREATE INDEX idx_products_active_candidates ON public.products USING btree (category, min_premium, id) WHERE ((status)::text = 'active'::text)"
+      "idx_handoff_tickets_user": "CREATE INDEX idx_handoff_tickets_user ON public.handoff_tickets USING btree (user_id)"
     },
     "indexes_after": {
       "alembic_version_pkc": "CREATE UNIQUE INDEX alembic_version_pkc ON public.alembic_version USING btree (version_num)",

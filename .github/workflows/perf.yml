@@ -14,6 +14,7 @@ jobs:
   perf-regression:
     name: 性能回归基线比较（不阻塞 PR）
     runs-on: ubuntu-latest
+    timeout-minutes: 20
     defaults:
       run:
         working-directory: agent-service

@@ -5,9 +5,9 @@ from sqlalchemy.ext.asyncio import async_sessionmaker, create_async_engine
 pytestmark = pytest.mark.integration
 
 from app.core.config import settings
-from app.infra.database import get_session, get_session_factory
+from app.infra.database import get_session
 from app.main import app
-from scripts.sse_concurrency import run_sse_concurrency
+from scripts.sse_concurrency import SSEProbeConfig, run_sse_concurrency
 
 
 async def _make_small_pool(pool_size: int, pool_timeout: float):
@@ -23,25 +23,23 @@ async def _make_small_pool(pool_size: int, pool_timeout: float):
 
 
 async def _probe(engine, factory, concurrency: int, delay: float, chunk_count: int):
-    previous_override = app.dependency_overrides.get(get_session_factory)
-    app.dependency_overrides[get_session_factory] = lambda: factory
+    config = SSEProbeConfig(
+        concurrency=concurrency,
+        chunk_delay_seconds=delay,
+        chunk_count=chunk_count,
+        request_timeout_seconds=5.0,
+        max_overflow=0,
+        pool_timeout_seconds=0.2,
+    )
     try:
         return await run_sse_concurrency(
             app=app,
+            config=config,
             get_session_dependency=get_session,
             session_factory=factory,
             engine=engine,
-            concurrency=concurrency,
-            chunk_delay_seconds=delay,
-            chunk_count=chunk_count,
-            request_timeout_seconds=5.0,
-            max_overflow=0,
-            pool_timeout_seconds=0.2,
         )
     finally:
-        app.dependency_overrides.pop(get_session_factory, None)
-        if previous_override is not None:
-            app.dependency_overrides[get_session_factory] = previous_override
         await engine.dispose()
 
 

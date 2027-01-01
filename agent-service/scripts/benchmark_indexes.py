@@ -204,8 +204,8 @@ def _fmt_ms(value: float) -> str:
     return f"{value:.3f}"
 
 
-def _build_report(before: dict, after: dict, meta: dict) -> str:
-    sections = [
+def _report_intro(meta: dict) -> list[str]:
+    return [
         "# 查询索引优化 EXPLAIN 前后对比",
         "",
         "## 实验条件",
@@ -218,64 +218,70 @@ def _build_report(before: dict, after: dict, meta: dict) -> str:
         "- 每条查询先预热一次再采集 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)`，原始 JSON 见 `explain-before.json` / `explain-after.json`；复现命令：`python -m scripts.benchmark_indexes`。",
         "",
     ]
-    specs = (
-        ("## 候选产品单 SQL（ProductRepository.find_candidates）", "candidates", "idx_products_active_candidates"),
-        ("## 理赔用户列表：常规用户（ClaimRepository.list_by_user）", "claims", "idx_claims_user_submitted"),
-        ("## 理赔用户列表：高选择性对照（ClaimRepository.list_by_user）", "claims_low", "idx_claims_user_submitted"),
-    )
-    for title, key, target_index in specs:
-        b, a = before[key], after[key]
-        sections += [
-            title,
-            "",
-            "| 指标 | baseline (0001) | head (0002) |",
-            "| --- | --- | --- |",
-            f"| 顶层节点 | {b['node_type']} | {a['node_type']} |",
-            f"| 扫描节点 | {', '.join(b['scan_nodes']) or '无'} | {', '.join(a['scan_nodes']) or '无'} |",
-            f"| 使用的索引 | {', '.join(b['index_names']) or '无'} | {', '.join(a['index_names']) or '无'} |",
-            f"| 命中目标索引 {target_index} | {'是' if target_index in b['index_names'] else '否'} | {'是' if target_index in a['index_names'] else '否'} |",
-            f"| 存在 Sort 节点 | {'是' if b['has_sort'] else '否'} | {'是' if a['has_sort'] else '否'} |",
-            f"| Planning Time (ms) | {_fmt_ms(b['planning_time_ms'])} | {_fmt_ms(a['planning_time_ms'])} |",
-            f"| Execution Time (ms) | {_fmt_ms(b['execution_time_ms'])} | {_fmt_ms(a['execution_time_ms'])} |",
-            f"| Shared Hit Blocks | {b['shared_hit_blocks']} | {a['shared_hit_blocks']} |",
-            f"| Shared Read Blocks | {b['shared_read_blocks']} | {a['shared_read_blocks']} |",
-            "",
-        ]
-        b_blocks = b["shared_hit_blocks"] + b["shared_read_blocks"]
-        a_blocks = a["shared_hit_blocks"] + a["shared_read_blocks"]
-        if key == "candidates":
-            sections.append(
-                f"说明：head 命中部分索引 `{target_index}`，其 `WHERE status = 'active'` 直接过滤停售行，"
-                f"`(category, min_premium ASC NULLS LAST, id ASC)` 让 `Bitmap Index Scan` 只需扫描满足 "
-                f"`min_premium < 3000` 的索引页；因 Bitmap Heap Scan 按物理块顺序回填元组，仍需 Sort 完成"
-                f"`WindowAgg` 的分区排序，但共享块访问从 {b_blocks} 降到 {a_blocks}，"
-                f"执行时间从 {_fmt_ms(b['execution_time_ms'])} ms 降到 {_fmt_ms(a['execution_time_ms'])} ms。"
-            )
-        elif key == "claims":
-            sections.append(
-                f"说明：该用户 {meta['user_claims']} 条理赔分散在 {b_blocks} 个堆块上，两个版本都采用 "
-                f"`{', '.join(b['scan_nodes'])}` → `{', '.join(a['scan_nodes'])}`。"
-                f"位图堆扫描按物理块顺序输出，无法直接提供 `submitted_at DESC, id ASC` 顺序，因此 "
-                f"{'Sort 节点仍保留' if a['has_sort'] else 'Sort 节点被消除'}；"
-                f"head 的新复合索引 `{target_index}` 取代旧 `idx_claims_user` 被选中，"
-                f"但执行时间 {_fmt_ms(b['execution_time_ms'])} → {_fmt_ms(a['execution_time_ms'])} ms、"
-                f"共享块 {b_blocks} → {a_blocks}，属于亚毫秒级噪声，此选择性下收益不明显。"
-                f"下方给出高选择性参数对照。"
-            )
-        else:
-            sections.append(
-                f"说明：高选择性对照用户实际只有 {a['actual_rows']} 条理赔，但 `user_id` 列统计信息估算 "
-                f"Plan Rows={a['plan_rows']}，优化器在两个版本仍都选择 "
-                f"`{', '.join(b['scan_nodes'])}` → `{', '.join(a['scan_nodes'])}`，"
-                f"{'Sort 节点保留' if a['has_sort'] else 'Sort 节点被消除'}；"
-                f"head 命中 `{target_index}`，执行时间从 {_fmt_ms(b['execution_time_ms'])} ms 变为 "
-                f"{_fmt_ms(a['execution_time_ms'])} ms，共享块从 {b_blocks} 变为 {a_blocks}。"
-                f"原因：优化器对高选择性用户仍高估行数，因此未切换到按索引顺序输出、免 Sort 的 Index Scan；"
-                f"若要让此类查询稳定免 Sort，需要提高 `user_id` 统计精度（如提高 statistics target）后再验证。"
-            )
-        sections.append("")
 
-    sections += [
+
+def _report_scenario(
+    spec: tuple[str, str, str], before: dict, after: dict, meta: dict
+) -> list[str]:
+    title, key, target_index = spec
+    b, a = before[key], after[key]
+    sections = [
+        title,
+        "",
+        "| 指标 | baseline (0001) | head (0002) |",
+        "| --- | --- | --- |",
+        f"| 顶层节点 | {b['node_type']} | {a['node_type']} |",
+        f"| 扫描节点 | {', '.join(b['scan_nodes']) or '无'} | {', '.join(a['scan_nodes']) or '无'} |",
+        f"| 使用的索引 | {', '.join(b['index_names']) or '无'} | {', '.join(a['index_names']) or '无'} |",
+        f"| 命中目标索引 {target_index} | {'是' if target_index in b['index_names'] else '否'} | {'是' if target_index in a['index_names'] else '否'} |",
+        f"| 存在 Sort 节点 | {'是' if b['has_sort'] else '否'} | {'是' if a['has_sort'] else '否'} |",
+        f"| Planning Time (ms) | {_fmt_ms(b['planning_time_ms'])} | {_fmt_ms(a['planning_time_ms'])} |",
+        f"| Execution Time (ms) | {_fmt_ms(b['execution_time_ms'])} | {_fmt_ms(a['execution_time_ms'])} |",
+        f"| Shared Hit Blocks | {b['shared_hit_blocks']} | {a['shared_hit_blocks']} |",
+        f"| Shared Read Blocks | {b['shared_read_blocks']} | {a['shared_read_blocks']} |",
+        "",
+        _scenario_note(key, target_index, b, a, meta),
+        "",
+    ]
+    return sections
+
+
+def _scenario_note(key: str, target_index: str, b: dict, a: dict, meta: dict) -> str:
+    b_blocks = b["shared_hit_blocks"] + b["shared_read_blocks"]
+    a_blocks = a["shared_hit_blocks"] + a["shared_read_blocks"]
+    if key == "candidates":
+        return (
+            f"说明：head 命中部分索引 `{target_index}`，其 `WHERE status = 'active'` 直接过滤停售行，"
+            f"`(category, min_premium ASC NULLS LAST, id ASC)` 让 `Bitmap Index Scan` 只需扫描满足 "
+            f"`min_premium < 3000` 的索引页；因 Bitmap Heap Scan 按物理块顺序回填元组，仍需 Sort 完成"
+            f"`WindowAgg` 的分区排序，但共享块访问从 {b_blocks} 降到 {a_blocks}，"
+            f"执行时间从 {_fmt_ms(b['execution_time_ms'])} ms 降到 {_fmt_ms(a['execution_time_ms'])} ms。"
+        )
+    if key == "claims":
+        return (
+            f"说明：该用户 {meta['user_claims']} 条理赔分散在 {b_blocks} 个堆块上，两个版本都采用 "
+            f"`{', '.join(b['scan_nodes'])}` → `{', '.join(a['scan_nodes'])}`。"
+            f"位图堆扫描按物理块顺序输出，无法直接提供 `submitted_at DESC, id ASC` 顺序，因此 "
+            f"{'Sort 节点仍保留' if a['has_sort'] else 'Sort 节点被消除'}；"
+            f"head 的新复合索引 `{target_index}` 取代旧 `idx_claims_user` 被选中，"
+            f"但执行时间 {_fmt_ms(b['execution_time_ms'])} → {_fmt_ms(a['execution_time_ms'])} ms、"
+            f"共享块 {b_blocks} → {a_blocks}，属于亚毫秒级噪声，此选择性下收益不明显。"
+            f"下方给出高选择性参数对照。"
+        )
+    return (
+        f"说明：高选择性对照用户实际只有 {a['actual_rows']} 条理赔，但 `user_id` 列统计信息估算 "
+        f"Plan Rows={a['plan_rows']}，优化器在两个版本仍都选择 "
+        f"`{', '.join(b['scan_nodes'])}` → `{', '.join(a['scan_nodes'])}`，"
+        f"{'Sort 节点保留' if a['has_sort'] else 'Sort 节点被消除'}；"
+        f"head 命中 `{target_index}`，执行时间从 {_fmt_ms(b['execution_time_ms'])} ms 变为 "
+        f"{_fmt_ms(a['execution_time_ms'])} ms，共享块从 {b_blocks} 变为 {a_blocks}。"
+        f"原因：优化器对高选择性用户仍高估行数，因此未切换到按索引顺序输出、免 Sort 的 Index Scan；"
+        f"若要让此类查询稳定免 Sort，需要提高 `user_id` 统计精度（如提高 statistics target）后再验证。"
+    )
+
+
+def _report_conclusion(before: dict, after: dict) -> list[str]:
+    return [
         "## 结论",
         "",
         "- 两个新索引在相同数据与参数下均被优化器实际采用（以 `Index Name` 为准），旧 `idx_claims_user` 已删除且被新复合索引最左前缀覆盖。",
@@ -293,7 +299,36 @@ def _build_report(before: dict, after: dict, meta: dict) -> str:
         "- 所有数值来自同一库同一份合成数据的真实 `EXPLAIN (ANALYZE, BUFFERS, FORMAT JSON)` 实测，无人工构造。",
         "",
     ]
+
+
+def _build_report(before: dict, after: dict, meta: dict) -> str:
+    sections = _report_intro(meta)
+    specs = (
+        ("## 候选产品单 SQL（ProductRepository.find_candidates）", "candidates", "idx_products_active_candidates"),
+        ("## 理赔用户列表：常规用户（ClaimRepository.list_by_user）", "claims", "idx_claims_user_submitted"),
+        ("## 理赔用户列表：高选择性对照（ClaimRepository.list_by_user）", "claims_low", "idx_claims_user_submitted"),
+    )
+    for spec in specs:
+        sections += _report_scenario(spec, before, after, meta)
+    sections += _report_conclusion(before, after)
     return "\n".join(sections)
+
+
+def _collect_explain(sync_url: str, queries: dict[str, str]) -> tuple[dict, dict]:
+    raw = {key: _explain(sync_url, sql) for key, sql in queries.items()}
+    return raw, {key: _summarize(plan) for key, plan in raw.items()}
+
+
+def _write_results(before_raw: dict, after_raw: dict, before: dict, after: dict, meta: dict) -> None:
+    _RESULTS_DIR.mkdir(parents=True, exist_ok=True)
+    (_RESULTS_DIR / "explain-before.json").write_text(
+        json.dumps({"meta": meta, "plans": before_raw}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (_RESULTS_DIR / "explain-after.json").write_text(
+        json.dumps({"meta": meta, "plans": after_raw}, ensure_ascii=False, indent=2), encoding="utf-8"
+    )
+    (_RESULTS_DIR / "report.md").write_text(_build_report(before, after, meta), encoding="utf-8")
+    print((_RESULTS_DIR / "report.md").read_text(encoding="utf-8"))
 
 
 def run_benchmark(users: int, products: int, claims: int) -> None:
@@ -312,17 +347,17 @@ def run_benchmark(users: int, products: int, claims: int) -> None:
     try:
         cfg = _alembic_config(sync_url)
         command.upgrade(cfg, "0001_baseline")
+        # indexes_before 必须在升级到 0002 之前采集，否则会记录成升级后的索引
+        indexes_before = _index_definitions(sync_url)
         asyncio.run(_generate(async_url, users, products, claims, low_claim_user_id))
         asyncio.run(_analyze(async_url))
         queries = asyncio.run(_capture_queries(async_url, low_claim_user_id))
-
-        before_raw = {key: _explain(sync_url, sql) for key, sql in queries.items()}
-        before = {key: _summarize(plan) for key, plan in before_raw.items()}
+        before_raw, before = _collect_explain(sync_url, queries)
 
         command.upgrade(cfg, "0002_query_indexes")
         asyncio.run(_analyze(async_url))
-        after_raw = {key: _explain(sync_url, sql) for key, sql in queries.items()}
-        after = {key: _summarize(plan) for key, plan in after_raw.items()}
+        after_raw, after = _collect_explain(sync_url, queries)
+        indexes_after = _index_definitions(sync_url)
 
         meta = {
             "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -339,18 +374,10 @@ def run_benchmark(users: int, products: int, claims: int) -> None:
             },
             "claim_user_id": CLAIM_USER_ID,
             "queries": queries,
-            "indexes_before": _index_definitions(sync_url),
-            "indexes_after": _index_definitions(sync_url),
+            "indexes_before": indexes_before,
+            "indexes_after": indexes_after,
         }
-        _RESULTS_DIR.mkdir(parents=True, exist_ok=True)
-        (_RESULTS_DIR / "explain-before.json").write_text(
-            json.dumps({"meta": meta, "plans": before_raw}, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        (_RESULTS_DIR / "explain-after.json").write_text(
-            json.dumps({"meta": meta, "plans": after_raw}, ensure_ascii=False, indent=2), encoding="utf-8"
-        )
-        (_RESULTS_DIR / "report.md").write_text(_build_report(before, after, meta), encoding="utf-8")
-        print((_RESULTS_DIR / "report.md").read_text(encoding="utf-8"))
+        _write_results(before_raw, after_raw, before, after, meta)
     finally:
         container.stop()
 

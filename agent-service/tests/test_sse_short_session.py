@@ -18,27 +18,28 @@ from app.main import app
 from app.modules.chat_thread.models import ChatThread
 from app.modules.handoff.models import HandoffTicket
 from tests.conftest import TEST_USER_ID, FakeStreamAgent, parse_sse
-from scripts.sse_concurrency import parse_metrics, run_sse_concurrency
+from scripts.sse_concurrency import SSEProbeConfig, parse_metrics, run_sse_concurrency
 from tests.test_sse_concurrency import _make_small_pool
 
 
 async def test_slow_sse_streams_release_connections_under_small_pool():
     """1 连接小池下 6 条慢流全部完成，不出现连接池超时，活跃流回落为 0。"""
     engine, factory = await _make_small_pool(pool_size=1, pool_timeout=0.1)
-    previous_override = app.dependency_overrides.get(get_session_factory)
-    app.dependency_overrides[get_session_factory] = lambda: factory
+    config = SSEProbeConfig(
+        concurrency=6,
+        chunk_delay_seconds=0.03,
+        chunk_count=3,
+        request_timeout_seconds=5.0,
+        max_overflow=0,
+        pool_timeout_seconds=0.1,
+    )
     try:
         result = await run_sse_concurrency(
             app=app,
+            config=config,
             get_session_dependency=get_session,
             session_factory=factory,
             engine=engine,
-            concurrency=6,
-            chunk_delay_seconds=0.03,
-            chunk_count=3,
-            request_timeout_seconds=5.0,
-            max_overflow=0,
-            pool_timeout_seconds=0.1,
         )
         assert result.completed == 6, result.error_types
         assert result.failed == 0, result.error_types
@@ -53,9 +54,6 @@ async def test_slow_sse_streams_release_connections_under_small_pool():
         assert values["active_sse_streams"] == 0
         assert values["db_pool_checked_out_connections"] == 0
     finally:
-        app.dependency_overrides.pop(get_session_factory, None)
-        if previous_override is not None:
-            app.dependency_overrides[get_session_factory] = previous_override
         await engine.dispose()
 
 
