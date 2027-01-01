@@ -49,3 +49,7 @@
 - 新增：`agent-service/alembic.ini`、`agent-service/alembic/env.py`、`agent-service/alembic/script.py.mako`、`agent-service/alembic/versions/0001_baseline.py`、`agent-service/alembic/README.md`、`agent-service/tests/test_alembic_migrations.py`。
 - 修改：`agent-service/pyproject.toml`、`agent-service/uv.lock`、`agent-service/tests/conftest.py`（仅顶部）、`agent-service/scripts/run_benchmark.py`、`agent-service/scripts/README.md`、`deploy/docker-compose.yml`（仅 postgres 挂载）、`.github/workflows/ci.yml`（仅注释）、本工单文件。
 - 风险：本地已有旧 `postgres_data` 卷的 compose 用户需手动执行一次 `alembic stamp 0001_baseline`（测试 conftest 已自动处理）；`alembic.ini` 注释保持 ASCII，因 Alembic 1.20 在 Windows 按 locale 读取 ini，中文注释会触发 GBK 解码错误。
+
+### Review 修复补充
+
+- `DatabaseSettings.build_url` 补上 `path=self.name` 与 `-> str`，`alembic/env.py`、`tests/conftest.py`、`scripts/generate_synthetic_data.py` 统一复用，消除三处手工 `quote_plus` 拼 URL；`set_main_option` 对 `%` 做 `%%` 转义，含 `@`/`:`/`/`/`#`/`%` 特殊字符密码不再崩溃。

@@ -66,5 +66,11 @@ Redis 测试方式：`tests/test_redis_cache.py` 通过 `testcontainers.communit
 
 ### 风险
 
-- 测试侧 `tests/conftest.py` 的外层事务未提交，写后失效用例用 `allow_nested_begin` 让 `session.begin()` 复用外层事务并在退出时 flush，以验证缓存语义；真实生产事务提交边界由 `service.py` 中 `cache_delete` 位于 `async with self.session.begin()` 之后保证，未使用独立已提交 DB 连接做端到端测试。
+- 测试侧 `tests/conftest.py` 的外层事务未提交，写后失效用例用 `allow_nested_begin` 让 `session.begin()` 复用外层事务并在退出时 flush，以验证缓存语义；真实生产事务提交边界由 `service.py` 中 `cache_delete` 位于 `async with self.session.begin()` 之后保证，未使用独立已提交 DB 连接做端到端测试。（**Review 修复补充**：该限制已消除，见文末「Review 修复补充」的真实 commit/rollback 集成用例。）
 - `redis` 包解析走 pypi.org（清华源在本机 403），`uv.lock` 中仅 `redis` 条目的 `source` 为 pypi.org，其余包仍为清华源；两者哈希一致，已通过 `uv lock --check` 与 `uv sync --frozen`。
+
+### Review 修复补充
+
+- 缓存命中反序列化失败（`pydantic.ValidationError`）现记 `cache_fallback_errors`、WARN 日志（不打印 payload）、删除坏 key 并回源覆盖写回，不再返回 500；`product_catalog_key` / `thread_list_key` 统一读写两端 key，缓存读取下沉到 `ProductService` / `ChatThreadService`。
+- 原「未使用独立已提交 DB 连接做端到端测试」的限制已消除：`tests/test_redis_cache.py` 新增真实 commit/rollback 集成用例（`committed_env`），覆盖写库提交后删缓存、删缓存失败仅告警而数据已落库、写库失败回滚保留旧缓存。
+- 直接 DB 请求量已由 `postgres:16` + `pg_stat_statements` 补测：同参数 30 用户/45s 下开缓存相对关缓存业务 SELECT 调用数 5607→2332（-3275，-58.41%），全部 SQL 调用数 29787→13404（-55.00%），证据见 `benchmarks/db-request-reduction-summary.json`。

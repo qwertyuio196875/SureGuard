@@ -85,3 +85,8 @@ rows = (await self.session.scalars(
 - 结果：41 passed, 1 deselected（性能标记默认排除），0 skipped，0 failed。
 - 未做/未验证：未对真实生产库执行 EXPLAIN，也未提高 `claims.user_id` statistics target 验证免 Sort 的 Index Scan（需后续独立调优）。
 
+
+### Review 修复补充
+
+- `scripts/benchmark_indexes.py` 改为在 `upgrade` 到 `0002` 之前采集 `meta.indexes_before`，并修正 `benchmarks/results/query-index/explain-before.json` 的 `meta.indexes_before` 为 `0001_baseline` 真实 `pg_indexes` 定义（含旧 `idx_claims_user`、不含新索引），EXPLAIN 计划与耗时数字未改，已在 `benchmarks/comparison-report.md` 加脚注。
+- `tests/test_explain_indexes.py` 改为在独立临时库（`explain_plan_test`）上 `upgrade head` + 20,000 claims / 4,000 products 合成数据，用 `before_cursor_execute` 捕获真实 Repository SQL 后执行 `EXPLAIN (ANALYZE, BUFFERS)`，断言实测命中的 `idx_products_active_candidates` 与 `idx_claims_user_submitted`；测试数据与库均由 fixture 清理。

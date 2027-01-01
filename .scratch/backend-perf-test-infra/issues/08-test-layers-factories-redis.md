@@ -36,3 +36,8 @@
 - `docker ps` 确认无本次残留 Testcontainers 容器；`git status --short` 无 `.env` 或临时文件；`git merge --no-ff feat/perf-optimization` 执行结果为 `Already up to date`（本分支已基于 `e1262f5` 最新集成分支）。
 - 本地默认 `pytest -q tests` 已通过并自举 PG16 + Redis 容器；**未推送，远端 CI 未执行**。
 - 提交哈希：`49128dd`（标记与 conftest Redis 收口）、`17c6a97`（工厂与造数迁移）、`ba93958`（L165/L168 集成测试）、关单文档提交见本分支最新提交；此前领单提交 `c3e579f`。
+
+### Review 修复补充
+
+- `tests/conftest.py` 的 PG/Redis 容器启动与迁移已改为惰性 session fixture：`pytest -m unit -q` 现 35 passed，**在 `DOCKER_HOST=tcp://127.0.0.1:9`（Docker 不可达）下同样 35 passed**，不再依赖 Docker；集成测试首次请求 `db_session`/`client`/`redis_url` 时才启动容器并通过 `AsyncSessionFactory.configure(bind=...)` 重绑。
+- `pytest -q -m integration tests` 现 58 passed；`pytest -q tests` 现 93 passed, 1 deselected；覆盖率 ≥73% 门禁通过。README 中「`-m unit` 仍需 Docker」的过时表述已更新。

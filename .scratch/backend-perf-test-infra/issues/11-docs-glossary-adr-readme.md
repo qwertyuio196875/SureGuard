@@ -22,7 +22,7 @@
    - `docs/adr/0002-redis-cache-aside.md`：热点读采用 Redis Cache-Aside 与写后删缓存
    - `docs/adr/0003-alembic-query-indexes.md`：查询索引变更由 Alembic 版本化管理（如实写明**未发生 baseline 回退**，一次落定 `0001_baseline` 执行既有 init SQL；并记录真实调整：移除 compose init 挂载、`env.py` 拼接库名、Sort 未消但仍采用新索引）
    - `docs/adr/0004-baseline-perf-regression.md`：性能回归采用基线比较且不阻塞 PR（容差校准与跨平台 loop 调整）
-3. **README 运行与测试章节**：`README.md` 的「技术栈」「目录结构」「本地部署与运行 / 1. 启动基础设施 / 2. 配置并启动后端（含 Redis 环境变量、Alembic 初始化与旧库 stamp）/ 4. 运行自动化测试」补充 compose `redis` 服务、`REDIS_*` 配置、新库 `python -m alembic upgrade head`、旧库 `stamp 0001_baseline` + `upgrade head`、unit/integration/perf 分层命令、`--cov=app` 73% 门禁与 `--alluredir` 报告生成（含 JDK/Allure CLI 前提与 `-m unit` 仍依赖 Docker 的已知局限）。
+3. **README 运行与测试章节**：`README.md` 的「技术栈」「目录结构」「本地部署与运行 / 1. 启动基础设施 / 2. 配置并启动后端（含 Redis 环境变量、Alembic 初始化与旧库 stamp）/ 4. 运行自动化测试」补充 compose `redis` 服务、`REDIS_*` 配置、新库 `python -m alembic upgrade head`、旧库 `stamp 0001_baseline` + `upgrade head`、unit/integration/perf 分层命令、`--cov=app` 73% 门禁与 `--alluredir` 报告生成（含 JDK/Allure CLI 前提；**Review 修复补充**：`-m unit` 已不依赖 Docker，见文末补充）。
 4. **README 基准章节**：新增「压测与性能基准」（采集环境与参数、口径 A/B 与缓存/索引/SSE 摘要表、指标含义、复现命令与退出码、5 项已知局限）及「文档索引」；全部数字逐字对照 `benchmarks/comparison-report.md` 与 `benchmarks/results/after/environment.json`，未改动 `benchmarks/`。
 5. **安全与命令核对**：凭据相关字面值均为 `<...>` 占位；全部文档相对链接脚本校验无断链；`python -m alembic --help`、`scripts/run_benchmark.py --help`、`scripts/compare_perf.py --help`、`python -m scripts.benchmark_indexes --help` 逐一实跑确认参数名；未对主库执行 `upgrade`/`stamp`/`downgrade`，未重跑压测。
 
@@ -33,3 +33,9 @@
 - marker 收集核对：`unit` 28/82、`integration` 53/82、`perf` 1/82，与 README 一致。
 - 主 venv 全量测试（cwd `agent-service`）：`& E:\SureGuard\agent-service\.venv\Scripts\python.exe -m pytest -q tests` → **81 passed, 1 deselected, 16 warnings in 10.61s**，无回归。
 - 远端 GitHub Actions 未实跑（不 push）；`alembic upgrade/stamp` 仅对照代码与 `--help` 验证，未对数据库执行。
+
+### Review 修复补充
+
+- README 中「`-m unit` 仍需 Docker」更新为惰性容器 + 35 项 unit 无 Docker 实测（`DOCKER_HOST=tcp://127.0.0.1:9`）；CI 产物段补充 `allure-report` HTML 与 `allure-results` 原始数据的区别。
+- README 与 `benchmarks/comparison-report.md` 补入 `pg_stat_statements` 直接 DB 请求减少量（SELECT -58.41%，全部 SQL -55.00%）与证据路径；`docs/adr/0004` 与 `perf.yml` 回归失败语义对齐；`.scratch/backend-perf-test-infra/spec.md` 第 111 行后追加 A2 实施调整说明（`row_number()` 单 SQL 等价替代 `VALUES`+LATERAL）。
+- 全量测试现 93 passed, 1 deselected，unit 35 / integration 58 / perf 1；覆盖率 ≥73% 门禁通过。

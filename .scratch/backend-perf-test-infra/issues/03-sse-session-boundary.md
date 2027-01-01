@@ -56,3 +56,8 @@
 - `AgentContext` 从 `session` 改为 `session_factory` 属于运行期上下文的内部契约变更；若有工单 03 范围外代码直接构造 `AgentContext(session=...)` 需同步（当前仓库已全量检索并迁移，测试全绿）。
 - 测试接缝依赖 SQLAlchemy `join_transaction_mode="create_savepoint"` 将节点显式提交降级为 SAVEPOINT；仅用于测试，生产使用默认 `AsyncSessionFactory`。
 
+
+### Review 修复补充
+
+- `scripts/sse_concurrency.py` 现已正确覆盖路由实际依赖的 `get_session_factory`（`app.infra.database`），外部传入自定义 engine/session_factory 时真正生效；新增 `SSEProbeConfig` 收敛参数、采样异常具体捕获并计数、不再有 `except Exception: pass`。
+- `app/modules/chat/service.py` 的 `chat_stream()` 与 `app/agents/orchestrator.py` 的 `claim_node()` 做纯提取重构至 ≤50 行，控制流、事务/会话边界与 SSE 事件顺序不变；`test_sse_short_session.py`、`test_sse_concurrency.py` 全绿。

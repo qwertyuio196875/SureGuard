@@ -40,3 +40,9 @@
 - Python `yaml.safe_load` 校验（含 PyYAML 将 `on` 解析为布尔 `True` 的处理）：`ci.yml` 触发 `push [master, main]` + `pull_request`，job `functional-quality`，无 perf 测试命令、无命令行 `--cov-fail-under`，上传步骤 2 个且均 `if: always()`、路径含 `coverage.xml` 与 `allure-results/`；`perf.yml` 触发仅 `workflow_dispatch`，job `perf-smoke` 运行 `-m perf`。
 - 默认全套件最终复测（探针已删除）：`E:\SureGuard\agent-service\.venv\Scripts\python.exe -m pytest -q tests` → **62 passed, 1 deselected**（退出码 0），功能测试覆盖无回退。
 - 远端 GitHub Actions 未运行：本任务严格禁止 push、建 PR，因此验收第 5 条以本地等价验证证据闭环；远端真实运行需在合并至集成分支并推送后由 GitHub Actions 验证。
+
+### Review 修复补充
+
+- `.github/workflows/ci.yml` 新增 `Generate Allure report`（`if: always()`，先 `command -v allure` 否则下载固定版本 2.46.2，执行与本地验证一致的 `allure generate allure-results --clean -o allure-report`）与 `Upload Allure HTML report`（`if: always()`，`actions/upload-artifact@v4`，artifact `allure-report`）；原有 `allure-results` 与覆盖率上传步骤保留。
+- `ci.yml` / `perf.yml` 的 job 补 `timeout-minutes: 15`（perf 压测 job 20），`perf.yml` 写 `$GITHUB_STEP_SUMMARY` 步骤补 `if: always()`；`dev` 依赖显式声明 `pyyaml` 并离线更新 lock，`uv lock --check` 通过。
+- 已用 PyYAML 解析验证两个 workflow 语法与步骤条件；远端 GitHub Actions 仍未执行（遵守不 push 约束）。
