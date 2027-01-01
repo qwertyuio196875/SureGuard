@@ -8,6 +8,7 @@ pytestmark = pytest.mark.unit
 
 from scripts.benchmark_utils import (
     build_locust_command,
+    build_uvicorn_command,
     parse_metrics,
     summarize_locust_stats,
 )
@@ -108,3 +109,40 @@ def test_build_locust_command_uses_isolated_python314_and_headless_flags():
     assert tail[tail.index("--run-time") + 1] == "45s"
     assert tail[tail.index("--host") + 1] == "http://127.0.0.1:58101"
     assert "--csv" in tail
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "expect_selector_loop"),
+    [("win32", True), ("linux", False)],
+)
+def test_build_uvicorn_command_only_forces_selector_loop_on_windows(
+    sys_platform: str, expect_selector_loop: bool
+):
+    cmd = build_uvicorn_command(
+        python_executable="python", host="127.0.0.1", port=58101, sys_platform=sys_platform
+    )
+    assert cmd[:6] == ["python", "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1"]
+    assert "--port" in cmd and cmd[cmd.index("--port") + 1] == "58101"
+    assert ("--loop" in cmd) is expect_selector_loop
+    if expect_selector_loop:
+        assert cmd[cmd.index("--loop") + 1] == "asyncio:SelectorEventLoop"
+    assert "--no-access-log" in cmd
+
+
+@pytest.mark.parametrize(
+    ("sys_platform", "expect_proxy"),
+    [("win32", True), ("linux", False)],
+)
+def test_no_proxy_env_only_sets_local_proxy_on_windows(
+    monkeypatch: pytest.MonkeyPatch, sys_platform: str, expect_proxy: bool
+):
+    from scripts import run_benchmark
+
+    monkeypatch.setattr(run_benchmark.sys, "platform", sys_platform)
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    env = run_benchmark._no_proxy_env(extra_proxy=True)
+    assert (env.get("HTTP_PROXY") == "http://127.0.0.1:7890") is expect_proxy
+    assert (env.get("HTTPS_PROXY") == "http://127.0.0.1:7890") is expect_proxy
+    assert env["NO_PROXY"] == "localhost,127.0.0.1"
+    assert env["PYTHONUTF8"] == "1"
