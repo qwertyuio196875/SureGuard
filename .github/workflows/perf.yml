@@ -1,0 +1,35 @@
+name: Performance
+
+# 独立性能任务：仅手动触发，不属于 PR 必需检查，不阻塞功能质量流水线。
+# 定时触发（schedule）与 Locust 基线比较由工单 10 在此文件扩展。
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  perf-smoke:
+    name: pytest (perf smoke)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: agent-service
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+        with:
+          enable-cache: true
+
+      - name: Set up Python 3.14
+        run: uv python install 3.14
+
+      - name: Install dependencies
+        run: uv sync --dev
+
+      # perf 用例通过 conftest 的 Testcontainers 自举 PostgreSQL 16 + Redis 7，
+      # 由独立子进程运行 scripts/sse_concurrency.py，不依赖外部压测环境。
+      - name: Run perf smoke
+        run: uv run pytest -m perf -q tests/test_sse_concurrency_perf.py

@@ -44,9 +44,11 @@ default = true
 
 [dependency-groups]
 dev = [
+    "allure-pytest>=2.17.0",
     "httpx>=0.28.1",
     "pytest>=9.2.0",
     "pytest-asyncio>=1.5.0",
+    "pytest-cov>=7.1.0",
     "testcontainers>=4.0",
 ]
 
@@ -65,3 +67,15 @@ markers = [
 ]
 # 未标记用例默认归入功能测试照常运行，只排除 perf
 addopts = "-m 'not perf'"
+
+[tool.coverage.run]
+source = ["app"]
+branch = false
+
+[tool.coverage.report]
+# 阈值来源：2027-01-01 在 7328da3 实测 pytest -m "not perf" --cov=app，
+# 718/960 语句覆盖 = 74.79%（报告显示 75%）。向下取整 74 再留 1 个百分点余量设 73：
+# 容忍正常测试抖动误伤，同时阻止明显覆盖率回退。
+# 重测命令：pytest -m "not perf" -q tests --cov=app --cov-report=term-missing
+fail_under = 73
+show_missing = true
