@@ -104,6 +104,17 @@ def _start_redis_container() -> str | None:
     return f"redis://{host}:{port}/0"
 
 
+# 测试不发起真实模型/RAG 调用；无 .env 的 CI/新克隆环境补占位值，显式设置的环境变量优先
+_TEST_ENV_DEFAULTS = {
+    "APP_NAME": "sureguard-test",
+    "DEEPSEEK_API_KEY": "pytest-placeholder-key",
+    "DASHSCOPE_API_KEY": "pytest-placeholder-key",
+    "DASHSCOPE_BASE_URL": "https://example.invalid/v1",
+    "MINERU_TOKEN": "pytest-placeholder-token",
+}
+for _env_key, _env_default in _TEST_ENV_DEFAULTS.items():
+    os.environ.setdefault(_env_key, _env_default)
+
 _TEST_DATABASE_URL = os.environ.get("TEST_DATABASE_URL")
 if _TEST_DATABASE_URL:
     _apply_db_env_from_url(_TEST_DATABASE_URL)
