@@ -9,6 +9,7 @@
 启动接缝只依赖 Postgres 可连，模型调用全部走 mock。
 """
 import atexit  # noqa: E402
+import logging  # noqa: E402
 import os  # noqa: E402
 from pathlib import Path  # noqa: E402
 from urllib.parse import unquote, urlsplit  # noqa: E402
@@ -85,6 +86,31 @@ def _upgrade_database() -> None:
         engine.dispose()
 
 
+def _start_redis_container() -> str | None:
+    """有 Docker 时用 Testcontainers 起一个隔离的 redis:7-alpine，优先用外部 Redis。"""
+    external = os.environ.get("TEST_REDIS_URL")
+    if external:
+        return external
+    try:
+        from testcontainers.community.redis import RedisContainer
+
+        container = RedisContainer("redis:7-alpine")
+        container.start()
+    except Exception as exc:  # Docker 未启动 / 拉镜像失败等
+        print(f"[conftest] Redis Testcontainers 启动失败：{exc}")
+        return None
+
+    def _stop_container():
+        # 解释器退出时 stdout 已关闭，屏蔽 urllib3 的 DEBUG 日志噪音
+        logging.getLogger("urllib3.connectionpool").setLevel(logging.CRITICAL)
+        container.stop()
+
+    atexit.register(_stop_container)
+    host = container.get_container_host_ip()
+    port = container.get_exposed_port(container.port)
+    return f"redis://{host}:{port}/0"
+
+
 _test_database_url = os.environ.get("TEST_DATABASE_URL") or _start_postgres_container()
 if _test_database_url:
     _apply_db_env_from_url(_test_database_url)
@@ -92,12 +118,17 @@ if _test_database_url:
 else:
     os.environ["DB_HOST"] = "localhost"
 
+REDIS_TEST_URL = _start_redis_container()
+
 import asyncio  # noqa: E402
 import json  # noqa: E402
 from collections.abc import AsyncIterator  # noqa: E402
+from functools import partial  # noqa: E402
 import sys  # noqa: E402
 import types  # noqa: E402
+from types import SimpleNamespace  # noqa: E402
 
+import pytest  # noqa: E402
 import pytest_asyncio  # noqa: E402
 from httpx import ASGITransport, AsyncClient  # noqa: E402
 from sqlalchemy.ext.asyncio import AsyncSession, async_sessionmaker  # noqa: E402
@@ -116,9 +147,35 @@ sys.modules["app.rag"] = _rag_stub
 from app.infra.database import engine, get_session, get_session_factory  # noqa: E402
 from app.main import app  # noqa: E402
 from app.modules.chat_thread.models import ChatThread  # noqa: E402
+from tests.factories import (  # noqa: E402
+    create_chat_thread,
+    create_claim,
+    create_handoff_ticket,
+    create_product,
+    create_user,
+)
 
 # 测试专用 user_id，避开 users 表真实主键，防止与手工数据撞号
 TEST_USER_ID = 900_000_001
+
+
+@pytest.fixture(scope="session")
+def redis_url() -> str:
+    """统一 Redis 测试实例地址，供依赖 Redis 的测试复用。"""
+    assert REDIS_TEST_URL, "Redis 不可用：请设置 TEST_REDIS_URL 或启动 Docker"
+    return REDIS_TEST_URL
+
+
+@pytest_asyncio.fixture
+def factories(db_session: AsyncSession) -> SimpleNamespace:
+    """绑定到当前测试事务的 5 类数据工厂，均只 flush 不 commit。"""
+    return SimpleNamespace(
+        create_user=partial(create_user, db_session),
+        create_product=partial(create_product, db_session),
+        create_chat_thread=partial(create_chat_thread, db_session),
+        create_claim=partial(create_claim, db_session),
+        create_handoff_ticket=partial(create_handoff_ticket, db_session),
+    )
 
 
 class FakeStreamAgent:
@@ -228,10 +285,7 @@ async def session_factory(
 @pytest_asyncio.fixture
 async def chat_thread(db_session: AsyncSession) -> ChatThread:
     """事务内创建一条属于 TEST_USER_ID 的会话，满足路由归属校验。"""
-    thread = ChatThread(user_id=TEST_USER_ID, title="[pytest] 接缝冒烟会话")
-    db_session.add(thread)
-    await db_session.flush()  # 拿到主键，但不提交
-    return thread
+    return await create_chat_thread(db_session, user_id=TEST_USER_ID, title="[pytest] 接缝冒烟会话")
 
 
 @pytest_asyncio.fixture

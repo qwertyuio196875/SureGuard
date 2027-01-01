@@ -3,12 +3,15 @@ from datetime import datetime, timezone
 from decimal import Decimal
 from uuid import UUID
 
-from sqlalchemy import event, select, text
+import pytest
+from sqlalchemy import event, select
 
-from app.modules.claims.models import Claim
 from app.modules.claims.repository import ClaimRepository
 from app.modules.product.models import Product
 from app.modules.product.repository import ProductRepository
+from tests.factories import create_claim, create_product, create_user
+
+pytestmark = pytest.mark.integration
 
 # 独立高位产品 id 段，避开种子产品 1~12 与合成数据 910000000 段
 _TEST_PRODUCT_ID_START = 940_000_000
@@ -73,13 +76,8 @@ async def _seed_products(db_session) -> None:
         }
         for offset, category, min_premium, status in _TEST_PRODUCTS
     ]
-    await db_session.execute(
-        text(
-            "INSERT INTO products (id, name, clause_name, category, insurer, min_premium, status) "
-            "VALUES (:id, :name, :clause_name, :category, :insurer, :min_premium, :status)"
-        ),
-        rows,
-    )
+    for row in rows:
+        await create_product(db_session, **row)
 
 
 async def test_find_candidates_matches_reference_matrix(db_session):
@@ -120,17 +118,7 @@ async def test_find_candidates_emits_single_select(db_session):
 
 async def test_claim_list_by_user_order_and_isolation(db_session):
     for user_id in (_TEST_USER_ID, _TEST_OTHER_USER_ID):
-        await db_session.execute(
-            text(
-                "INSERT INTO users (id, username, email, password_hash) "
-                "VALUES (:id, :username, :email, 'pytest-only')"
-            ),
-            {
-                "id": user_id,
-                "username": f"pytest-candidates-{user_id}",
-                "email": f"pytest-candidates-{user_id}@test.local",
-            },
-        )
+        await create_user(db_session, id=user_id)
 
     same_time = datetime(2026, 1, 10, tzinfo=timezone.utc)
     # 同刻理赔按 id 升序兜底，UUID 必须固定，避免随机 uuid4 导致期望顺序抖动
@@ -140,16 +128,8 @@ async def test_claim_list_by_user_order_and_isolation(db_session):
         (UUID(int=1), _TEST_USER_ID, "PYTEST-ORD-1", same_time),
         (UUID(int=4), _TEST_OTHER_USER_ID, "PYTEST-OTHER", datetime(2026, 2, 1, tzinfo=timezone.utc)),
     ]
-    await db_session.execute(
-        text(
-            "INSERT INTO claims (id, user_id, claim_number, claim_type, status, submitted_at) "
-            "VALUES (:id, :user_id, :claim_number, 'medical', 'submitted', :submitted_at)"
-        ),
-        [
-            {"id": cid, "user_id": uid, "claim_number": number, "submitted_at": at}
-            for cid, uid, number, at in claims
-        ],
-    )
+    for cid, uid, number, at in claims:
+        await create_claim(db_session, id=cid, user_id=uid, claim_number=number, submitted_at=at)
 
     found = await ClaimRepository(db_session).list_by_user(_TEST_USER_ID)
     assert [c.claim_number for c in found] == ["PYTEST-ORD-1", "PYTEST-ORD-2", "PYTEST-ORD-3"]

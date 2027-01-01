@@ -8,8 +8,8 @@
 """
 from datetime import datetime, timezone
 from decimal import Decimal
-from uuid import uuid4
 
+import pytest
 from langchain.messages import HumanMessage
 from langgraph.checkpoint.memory import InMemorySaver
 from sqlalchemy import text
@@ -18,56 +18,16 @@ from app.agents.intent_router import router as intent_router
 from app.agents.orchestrator import init_insurance_agent
 from app.agents.schemas import AgentContext, RouteResult
 from app.infra.database import engine
-from app.modules.claims.models import Claim
 from app.modules.chat_thread.models import ChatThread
 from tests.conftest import TEST_USER_ID, parse_sse
+from tests.factories import create_claim, create_user
+
+pytestmark = pytest.mark.integration
 
 # 越权场景里的“他人”用户，避开 users 表种子数据（id=1）
 OTHER_USER_ID = TEST_USER_ID + 1
 
 _MESSAGE_HEADERS = {"x-user-id": str(TEST_USER_ID)}
-
-
-async def _seed_user(db_session, user_id: int) -> None:
-    """claims.user_id 有外键约束，事务内先造一个临时用户（随测试回滚）"""
-    await db_session.execute(
-        text(
-            "INSERT INTO users (id, username, email, password_hash) "
-            "VALUES (:id, :username, :email, 'pytest-only')"
-        ),
-        {
-            "id": user_id,
-            "username": f"pytest-claims-{user_id}",
-            "email": f"pytest-claims-{user_id}@test.local",
-        },
-    )
-
-
-async def _seed_claim(
-    db_session,
-    *,
-    user_id: int,
-    claim_number: str,
-    claim_type: str,
-    status: str,
-    amount: Decimal | None,
-    submitted_at: datetime,
-    updated_at: datetime,
-) -> Claim:
-    claim = Claim(
-        id=uuid4(),
-        user_id=user_id,
-        claim_number=claim_number,
-        claim_type=claim_type,
-        status=status,
-        amount=amount,
-        description="[pytest] 理赔查询造数",
-        submitted_at=submitted_at,
-        updated_at=updated_at,
-    )
-    db_session.add(claim)
-    await db_session.flush()
-    return claim
 
 
 async def _claim_graph(monkeypatch):
@@ -91,9 +51,9 @@ async def _ask(graph, thread_id: str, message: str, session_factory) -> dict:
 
 async def test_claim_query_returns_own_records_newest_first(db_session, session_factory, monkeypatch):
     """有记录：只返回本人理赔，含状态/类型/金额/提交与更新时间，按提交时间倒序。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
     # 本人两笔：accident 更新（应排前面），medical 较早且金额为空
-    await _seed_claim(
+    await create_claim(
         db_session,
         user_id=TEST_USER_ID,
         claim_number="CLM-PY-OWN-0002",
@@ -103,7 +63,7 @@ async def test_claim_query_returns_own_records_newest_first(db_session, session_
         submitted_at=datetime(2026, 11, 5, 9, 30, tzinfo=timezone.utc),
         updated_at=datetime(2026, 11, 6, 15, 0, tzinfo=timezone.utc),
     )
-    await _seed_claim(
+    await create_claim(
         db_session,
         user_id=TEST_USER_ID,
         claim_number="CLM-PY-OWN-0001",
@@ -141,7 +101,7 @@ async def test_claim_query_returns_own_records_newest_first(db_session, session_
 
 async def test_claim_query_no_records_gives_clear_message(db_session, session_factory, monkeypatch):
     """无记录：明确说明未查到，不编造案件、不抛堆栈。"""
-    await _seed_user(db_session, TEST_USER_ID)
+    await create_user(db_session, id=TEST_USER_ID)
 
     graph = await _claim_graph(monkeypatch)
     result = await _ask(graph, "pytest-claims-empty", "帮我看看我的理赔进度", session_factory)
@@ -157,9 +117,9 @@ async def test_claim_query_no_records_gives_clear_message(db_session, session_fa
 
 async def test_claim_query_ignores_others_identifier_in_message(db_session, session_factory, monkeypatch):
     """越权：消息里写他人的案件号/手机号，也只按登录身份查本人，不泄露他人数据。"""
-    await _seed_user(db_session, TEST_USER_ID)
-    await _seed_user(db_session, OTHER_USER_ID)
-    await _seed_claim(
+    await create_user(db_session, id=TEST_USER_ID)
+    await create_user(db_session, id=OTHER_USER_ID)
+    await create_claim(
         db_session,
         user_id=OTHER_USER_ID,
         claim_number="CLM-PY-OTHER-9999",
@@ -169,7 +129,7 @@ async def test_claim_query_ignores_others_identifier_in_message(db_session, sess
         submitted_at=datetime(2026, 11, 10, 10, 0, tzinfo=timezone.utc),
         updated_at=datetime(2026, 11, 11, 10, 0, tzinfo=timezone.utc),
     )
-    await _seed_claim(
+    await create_claim(
         db_session,
         user_id=TEST_USER_ID,
         claim_number="CLM-PY-OWN-0003",

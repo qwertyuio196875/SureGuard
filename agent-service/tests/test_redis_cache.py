@@ -3,9 +3,6 @@
 默认使用 Testcontainers 启动真实 redis:7-alpine（随机端口），也可用 TEST_REDIS_URL
 直连外部 Redis。所有测试通过公共 HTTP 接口与真实 Redis 状态断言行为。
 """
-import atexit
-import logging
-import os
 import re
 from datetime import datetime
 from types import SimpleNamespace
@@ -19,31 +16,7 @@ from app.infra.database import engine
 from app.main import app
 from tests.conftest import TEST_USER_ID
 
-
-def _start_redis_container() -> str | None:
-    external = os.environ.get("TEST_REDIS_URL")
-    if external:
-        return external
-    try:
-        from testcontainers.community.redis import RedisContainer
-
-        container = RedisContainer("redis:7-alpine")
-        container.start()
-    except Exception as exc:  # Docker 未启动 / 拉镜像失败等
-        print(f"[test_redis_cache] Testcontainers 启动失败：{exc}")
-        return None
-    def _stop_container():
-        # 解释器退出时 stdout 已关闭，屏蔽 urllib3 的 DEBUG 日志噪音
-        logging.getLogger("urllib3.connectionpool").setLevel(logging.CRITICAL)
-        container.stop()
-
-    atexit.register(_stop_container)
-    host = container.get_container_host_ip()
-    port = container.get_exposed_port(container.port)
-    return f"redis://{host}:{port}/0"
-
-
-REDIS_TEST_URL = _start_redis_container()
+pytestmark = pytest.mark.integration
 
 
 def _counter_value(name: str) -> float:
@@ -102,15 +75,15 @@ def agent_with_checkpointer():
 
 
 @pytest.fixture(autouse=True)
-async def redis_env(monkeypatch):
+async def redis_env(monkeypatch, redis_url):
     """每个用例使用干净的 Redis 连接与默认 TTL 配置，结束后关闭客户端。"""
     from app.infra import redis as redis_infra
 
     original_url = settings.redis.url
     original_enabled = settings.redis.enabled
     original_jitter = settings.redis.ttl_jitter
-    monkeypatch.setattr(settings.redis, "url", REDIS_TEST_URL or "redis://127.0.0.1:1/0")
-    monkeypatch.setattr(settings.redis, "enabled", bool(REDIS_TEST_URL))
+    monkeypatch.setattr(settings.redis, "url", redis_url)
+    monkeypatch.setattr(settings.redis, "enabled", True)
     monkeypatch.setattr(settings.redis, "ttl_jitter", 0.2)
     await redis_infra.close_redis()
     yield
@@ -118,12 +91,10 @@ async def redis_env(monkeypatch):
 
 
 @pytest.fixture
-async def redis_client(redis_env):
-    if not REDIS_TEST_URL:
-        pytest.skip("无可用 Redis 容器，且未设置 TEST_REDIS_URL")
+async def redis_client(redis_env, redis_url):
     import redis.asyncio as aioredis
 
-    client = aioredis.from_url(REDIS_TEST_URL, decode_responses=True)
+    client = aioredis.from_url(redis_url, decode_responses=True)
     await client.flushdb()
     try:
         yield client
@@ -306,7 +277,7 @@ async def test_db_write_failure_keeps_existing_cache(
 
 
 async def test_redis_failure_falls_back_to_db_and_recovers(
-    client, redis_client, chat_thread, caplog, monkeypatch
+    client, redis_client, chat_thread, caplog, monkeypatch, redis_url
 ):
     """Redis 不可达时读接口回源数据库并记 WARN/错误计数，恢复后缓存重新生效。"""
     from app.infra import redis as redis_infra
@@ -325,7 +296,7 @@ async def test_redis_failure_falls_back_to_db_and_recovers(
     assert any(r.levelname == "WARNING" for r in caplog.records)
     assert _counter_value("cache_fallback_errors") > errors_before
 
-    monkeypatch.setattr(settings.redis, "url", REDIS_TEST_URL)
+    monkeypatch.setattr(settings.redis, "url", redis_url)
     await redis_infra.close_redis()
     await redis_client.flushdb()
     assert (await client.get("/api/v1/products")).json() == products.json()
@@ -374,7 +345,7 @@ async def test_out_of_scope_endpoints_create_no_cache_keys(
 
 
 async def test_metrics_endpoint_exposes_cache_counters(
-    client, redis_client, monkeypatch, allow_nested_begin
+    client, redis_client, monkeypatch, allow_nested_begin, redis_url
 ):
     """GET /metrics 暴露 4 个缓存计数并随缓存动作变化。"""
     from app.infra import redis as redis_infra
@@ -393,7 +364,7 @@ async def test_metrics_endpoint_exposes_cache_counters(
     assert (await client.get("/api/v1/products")).status_code == 200
     assert _counter_value("cache_fallback_errors") == errors_before + 1
 
-    monkeypatch.setattr(settings.redis, "url", REDIS_TEST_URL)
+    monkeypatch.setattr(settings.redis, "url", redis_url)
     await redis_infra.close_redis()
     await redis_client.flushdb()
     await client.get("/api/v1/products")

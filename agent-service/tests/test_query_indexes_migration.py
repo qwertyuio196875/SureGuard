@@ -8,6 +8,8 @@ import sqlalchemy as sa
 from alembic import command
 from alembic.config import Config
 
+pytestmark = pytest.mark.integration
+
 _REPO_ROOT = Path(__file__).resolve().parents[2]
 _ALEMBIC_INI = _REPO_ROOT / "agent-service" / "alembic.ini"
 _NEW_INDEXES = ("idx_claims_user_submitted", "idx_products_active_candidates")

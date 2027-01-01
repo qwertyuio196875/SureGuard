@@ -1,5 +1,8 @@
 """冒烟测试：验证 SSE 接缝可断言完整事件序列，且模型被 mock、DB 写入回滚。"""
+import pytest
 from sqlalchemy import select
+
+pytestmark = pytest.mark.integration
 
 from app.infra.database import engine
 from app.modules.chat_thread.models import ChatThread
