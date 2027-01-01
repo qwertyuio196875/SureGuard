@@ -1,0 +1,86 @@
+{
+  "tag": "after",
+  "collected_at_utc": "2027-01-01T01:28:59.902033+00:00",
+  "git": {
+    "commit": "2ceb79e6511782eda4ae9aa2a93f63a1f5eabdbc",
+    "branch": "feat/perf-07-benchmark-report"
+  },
+  "machine": {
+    "os": "Windows 11",
+    "platform": "Windows-11-10.0.26320-SP0",
+    "cpu_count": 24,
+    "total_memory_bytes": 16886468608,
+    "python_version": "3.14.9"
+  },
+  "postgres_container": {
+    "image": "postgres:16",
+    "memory_bytes": null,
+    "nano_cpus": null,
+    "ports": {
+      "5432/tcp": [
+        {
+          "HostIp": "0.0.0.0",
+          "HostPort": "55432"
+        },
+        {
+          "HostIp": "::",
+          "HostPort": "55432"
+        }
+      ]
+    }
+  },
+  "redis": {
+    "enabled": true,
+    "image": "redis:7-alpine",
+    "container_name": "sureguard-bench-redis",
+    "host_port": 56379,
+    "url": "redis://127.0.0.1:56379/0",
+    "inspect": {
+      "image": "redis:7-alpine",
+      "memory_bytes": null,
+      "nano_cpus": null,
+      "ports": {
+        "6379/tcp": [
+          {
+            "HostIp": "0.0.0.0",
+            "HostPort": "56379"
+          },
+          {
+            "HostIp": "::",
+            "HostPort": "56379"
+          }
+        ]
+      }
+    }
+  },
+  "app_pool_config": {
+    "DB_HOST": "127.0.0.1",
+    "DB_PORT": "55432",
+    "DB_NAME": "insurance",
+    "DB_USER": "insurance",
+    "DB_POOL_SIZE": "10",
+    "DB_MAX_OVERFLOW": "20",
+    "DB_POOL_TIMEOUT": "30",
+    "APP_NAME": "SureGuard"
+  },
+  "secret_policy": "离线哑值 LLM key 与隔离容器本地口令仅注入子进程环境，不写入结果文件",
+  "locust_params": {
+    "users": 30,
+    "spawn_rate": 10,
+    "run_time": "45s",
+    "host": "http://127.0.0.1:58101"
+  },
+  "sse_params": {
+    "concurrency": 16,
+    "pool_size": 2,
+    "max_overflow": 0,
+    "pool_timeout_seconds": 2.0,
+    "chunk_delay_seconds": 0.25,
+    "chunks": 8,
+    "request_timeout_seconds": 8.0
+  },
+  "cache_status": "已接入 Redis 缓存（redis:7-alpine，REDIS_ENABLED=true）：产品目录与会话列表采用 Cache-Aside 读取，写后删除对应缓存 key",
+  "blockers": "无，全部场景采集成功。",
+  "reproduction_command": "E:\\SureGuard\\agent-service\\.venv\\Scripts\\python.exe scripts\\run_benchmark.py --tag after --users 30 --spawn-rate 10 --run-time 45s --app-port 58101 --db-port 55432 --container-name sureguard-bench-pg --cache-enabled --sse-concurrency 16 --sse-pool-size 2 --sse-max-overflow 0 --sse-pool-timeout 2.0 --sse-chunk-delay 0.25 --sse-chunks 8 --redis-port 56379 --redis-container-name sureguard-bench-redis",
+  "locust_runner": "uv run --no-project --default-index https://pypi.org/simple/ --python 3.14 --with locust==2.49.0 locust （首次下载需本机代理 127.0.0.1:7890）"
+}
