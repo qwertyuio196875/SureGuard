@@ -4,17 +4,23 @@
 直连外部 Redis。所有测试通过公共 HTTP 接口与真实 Redis 状态断言行为。
 """
 import re
+import uuid
+from collections.abc import AsyncIterator
 from datetime import datetime
 from types import SimpleNamespace
 
 import pytest
-from sqlalchemy import event
+from httpx import ASGITransport, AsyncClient
+from sqlalchemy import delete, event, select
+from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.config import settings
 from app.infra import metrics as metrics_infra
 from app.infra.database import engine
+from app.infra.redis import thread_list_key
 from app.main import app
-from tests.conftest import TEST_USER_ID
+from app.modules.chat_thread.models import ChatThread
+from tests.conftest import TEST_USER_ID, FakeStreamAgent
 
 pytestmark = pytest.mark.integration
 
@@ -116,6 +122,119 @@ def count_queries():
     yield start
     for counter in active:
         event.remove(engine.sync_engine, "before_cursor_execute", counter.before_cursor_execute)
+
+
+@pytest.fixture
+async def committed_env(redis_client, _db_runtime):
+    """真实 commit/rollback 边界：独立连接池 + 唯一 user_id，测试后清理该用户数据。"""
+    from app.infra.database import get_session, get_session_factory
+    from tests.test_sse_concurrency import _make_small_pool
+
+    pool_engine, factory = await _make_small_pool(pool_size=5, pool_timeout=5.0)
+    user_id = 960_000_000 + uuid.uuid4().int % 10_000_000
+    headers = {"x-user-id": str(user_id)}
+    key = thread_list_key(user_id)
+    async with factory() as session, session.begin():
+        session.add(ChatThread(user_id=user_id, title="[pytest] 真实事务初始会话"))
+
+    async def override_get_session() -> AsyncIterator[AsyncSession]:
+        async with factory() as session:
+            yield session
+
+    app.state.agent = FakeStreamAgent()
+    app.dependency_overrides[get_session] = override_get_session
+    app.dependency_overrides[get_session_factory] = lambda: factory
+    try:
+        async with AsyncClient(
+            transport=ASGITransport(app=app), base_url="http://testserver"
+        ) as ac:
+            yield SimpleNamespace(client=ac, user_id=user_id, headers=headers, key=key, factory=factory)
+    finally:
+        app.dependency_overrides.clear()
+        async with factory() as session, session.begin():
+            await session.execute(delete(ChatThread).where(ChatThread.user_id == user_id))
+        await redis_client.delete(key)
+        await pool_engine.dispose()
+
+
+async def test_real_commit_invalidates_cache_and_persists(committed_env, redis_client):
+    """真实事务提交成功后才删缓存，独立会话可查到新数据。"""
+    env = committed_env
+    first = await env.client.get("/api/v1/chat-threads", headers=env.headers)
+    assert first.status_code == 200
+    assert await redis_client.exists(env.key) == 1
+
+    created = await env.client.post(
+        "/api/v1/chat-threads", json={"title": "真实提交会话"}, headers=env.headers
+    )
+    assert created.status_code == 200
+    assert await redis_client.exists(env.key) == 0
+    async with env.factory() as session:
+        rows = (await session.execute(
+            select(ChatThread).where(ChatThread.user_id == env.user_id)
+        )).scalars().all()
+    assert len(rows) == 2
+    refreshed = await env.client.get("/api/v1/chat-threads", headers=env.headers)
+    assert len(refreshed.json()) == 2
+    assert await redis_client.exists(env.key) == 1
+
+
+async def test_real_rollback_keeps_existing_cache(committed_env, redis_client, monkeypatch):
+    """真实事务回滚时不删旧缓存、不落库脏数据。"""
+    from sqlalchemy.exc import IntegrityError
+
+    env = committed_env
+    first = await env.client.get("/api/v1/chat-threads", headers=env.headers)
+    assert await redis_client.exists(env.key) == 1
+    invalidations_before = _counter_value("cache_invalidations")
+
+    async def _boom(self, *args, **kwargs):
+        raise IntegrityError("模拟约束冲突", {}, Exception())
+
+    monkeypatch.setattr(AsyncSession, "flush", _boom)
+    with pytest.raises(IntegrityError, match="模拟约束冲突"):
+        await env.client.patch(
+            f"/api/v1/chat-threads/{first.json()[0]['id']}",
+            json={"title": "不应生效"},
+            headers=env.headers,
+        )
+    assert await redis_client.exists(env.key) == 1
+    assert _counter_value("cache_invalidations") == invalidations_before
+    async with env.factory() as session:
+        row = (await session.execute(
+            select(ChatThread).where(ChatThread.user_id == env.user_id)
+        )).scalar_one()
+    assert row.title == "[pytest] 真实事务初始会话"
+    assert (await env.client.get("/api/v1/chat-threads", headers=env.headers)).json() == first.json()
+
+
+async def test_real_commit_succeeds_when_cache_delete_fails(committed_env, redis_client, monkeypatch, caplog):
+    """删缓存失败只告警且计数，真实写事务已提交落库。"""
+    import redis.asyncio as aioredis
+
+    env = committed_env
+    assert (await env.client.get("/api/v1/chat-threads", headers=env.headers)).status_code == 200
+    errors_before = _counter_value("cache_fallback_errors")
+    invalidations_before = _counter_value("cache_invalidations")
+
+    async def _boom(self, *args, **kwargs):
+        raise aioredis.RedisError("simulated redis delete failure")
+
+    monkeypatch.setattr(aioredis.Redis, "delete", _boom)
+    with caplog.at_level("WARNING"):
+        response = await env.client.post(
+            "/api/v1/chat-threads", json={"title": "删缓存失败仍落库"}, headers=env.headers
+        )
+    assert response.status_code == 200
+    assert any(r.levelname == "WARNING" for r in caplog.records)
+    assert _counter_value("cache_fallback_errors") == errors_before + 1
+    assert _counter_value("cache_invalidations") == invalidations_before
+    async with env.factory() as session:
+        rows = (await session.execute(
+            select(ChatThread).where(ChatThread.user_id == env.user_id)
+        )).scalars().all()
+    assert len(rows) == 2
+    monkeypatch.undo()  # 恢复 delete，避免 fixture 清理缓存时仍命中故障注入
 
 
 async def test_product_catalog_hit_matches_db_and_sets_key(client, redis_client, count_queries):
@@ -277,20 +396,19 @@ async def test_db_write_failure_keeps_existing_cache(
 
 
 async def test_redis_failure_falls_back_to_db_and_recovers(
-    client, redis_client, chat_thread, caplog, monkeypatch, redis_url
+    committed_env, redis_client, caplog, monkeypatch, redis_url
 ):
     """Redis 不可达时读接口回源数据库并记 WARN/错误计数，恢复后缓存重新生效。"""
     from app.infra import redis as redis_infra
 
+    env = committed_env
     errors_before = _counter_value("cache_fallback_errors")
     monkeypatch.setattr(settings.redis, "url", "redis://127.0.0.1:1/0")
     await redis_infra.close_redis()
 
     with caplog.at_level("WARNING"):
-        products = await client.get("/api/v1/products")
-        threads = await client.get(
-            "/api/v1/chat-threads", headers={"x-user-id": str(TEST_USER_ID)}
-        )
+        products = await env.client.get("/api/v1/products")
+        threads = await env.client.get("/api/v1/chat-threads", headers=env.headers)
     assert products.status_code == 200 and len(products.json()) >= 1
     assert threads.status_code == 200 and len(threads.json()) == 1
     assert any(r.levelname == "WARNING" for r in caplog.records)
@@ -299,35 +417,11 @@ async def test_redis_failure_falls_back_to_db_and_recovers(
     monkeypatch.setattr(settings.redis, "url", redis_url)
     await redis_infra.close_redis()
     await redis_client.flushdb()
-    assert (await client.get("/api/v1/products")).json() == products.json()
+    assert (await env.client.get("/api/v1/products")).json() == products.json()
     assert await redis_client.exists("product:catalog:all") == 1
     hits_before = _counter_value("cache_hits")
-    assert (await client.get("/api/v1/products")).json() == products.json()
+    assert (await env.client.get("/api/v1/products")).json() == products.json()
     assert _counter_value("cache_hits") == hits_before + 1
-
-
-async def test_cache_delete_failure_does_not_fail_write(
-    client, redis_client, chat_thread, monkeypatch, caplog, allow_nested_begin
-):
-    """删缓存失败只记 WARN 与回源错误计数，写请求仍正常成功。"""
-    import redis.asyncio as aioredis
-
-    errors_before = _counter_value("cache_fallback_errors")
-    invalidations_before = _counter_value("cache_invalidations")
-
-    async def _boom(self, *args, **kwargs):
-        raise aioredis.RedisError("simulated redis delete failure")
-
-    monkeypatch.setattr(aioredis.Redis, "delete", _boom)
-    with caplog.at_level("WARNING"):
-        response = await client.post(
-            "/api/v1/chat-threads", json={"title": "删缓存失败也要成功"},
-            headers={"x-user-id": str(TEST_USER_ID)},
-        )
-    assert response.status_code == 200
-    assert any(r.levelname == "WARNING" for r in caplog.records)
-    assert _counter_value("cache_fallback_errors") == errors_before + 1
-    assert _counter_value("cache_invalidations") == invalidations_before
 
 
 async def test_out_of_scope_endpoints_create_no_cache_keys(
